@@ -16,10 +16,19 @@ public sealed record ProcVm(string Name, double CpuPct, double MemMb);
 
 public enum Sev { Info, Warn, Bad }
 
-public sealed record Alert(Sev Severity, string Title, string Detail);
+/// <summary>Kind identifica o assunto do alerta para a tela de detalhes: "errors", "services", "disk" ou vazio.</summary>
+public sealed record Alert(Sev Severity, string Title, string Detail, string Kind = "");
+
+/// <summary>Erros do Event Log agrupados por origem + id.</summary>
+public sealed record ErrorGroup(string Provider, int Id, int Count, DateTime Last, string Message);
+
+/// <summary>Disco físico: modelo, tipo (SSD/HD), saúde e tamanho.</summary>
+public sealed record PhysDisk(string Name, string Media, string Health, int HealthCode, double SizeGb);
 
 public sealed class Snapshot
 {
+    public List<TempReading> Temps = new();
+    public bool SensorsOpened, CpuTempUnavailable, BoardTempUnavailable;
     public double Cpu;
     public double MemPct;
     public double MemUsedGb, MemTotalGb;
@@ -35,6 +44,9 @@ public sealed class HealthReport
     public List<string> RecentErrors = new();
     public int ErrorCount24h;
     public string DiskHealth = "";
+    public List<ErrorGroup> ErrorGroups = new();
+    public List<string> FailedServices = new();
+    public List<PhysDisk> PhysDisks = new();
     public double? TempC;
     public bool PendingReboot;
     public DateTime At = DateTime.Now;
@@ -63,13 +75,40 @@ public sealed class Telemetry : IDisposable
     public event Action<Snapshot>? Sampled;
     public event Action<HealthReport>? HealthUpdated;
 
+    // sensores de temperatura: lidos por uma única thread (o leitor não é thread-safe) e publicados por referência
+    private volatile List<TempReading> _temps = new();
+    private volatile bool _sensorsOpened, _cpuUnavailable, _boardUnavailable;
+
     public void Start()
     {
         _ = Task.Run(() => FastLoop(_cts.Token));
         _ = Task.Run(() => SlowLoop(_cts.Token));
+        _ = Task.Run(() => SensorLoop(_cts.Token));
     }
 
     public void Dispose() => _cts.Cancel();
+
+    private async Task SensorLoop(CancellationToken ct)
+    {
+        using var sensors = new Sensors();
+        try
+        {
+            if (!sensors.Open()) return;
+            _sensorsOpened = true;
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(4));
+            do
+            {
+                try
+                {
+                    _temps = sensors.Read();
+                    _cpuUnavailable = sensors.CpuUnavailable; _boardUnavailable = sensors.BoardUnavailable;
+                }
+                catch (Exception ex) { Paths.Log("sensores: " + ex.Message); }
+            } while (await timer.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { Paths.Log("sensores: " + ex.Message); }
+    }
 
     // ---------------- rápido (1 s) ----------------
     private async Task FastLoop(CancellationToken ct)
@@ -120,6 +159,8 @@ public sealed class Telemetry : IDisposable
         s.Disks = _disks;
         if (now - _lastProcs > 3000) { _lastProcs = now; _procs = ReadProcs(now); }
         s.Procs = _procs;
+        s.Temps = _temps; s.SensorsOpened = _sensorsOpened;
+        s.CpuTempUnavailable = _cpuUnavailable; s.BoardTempUnavailable = _boardUnavailable;
         return s;
     }
 
@@ -202,6 +243,13 @@ public sealed class Telemetry : IDisposable
         catch (OperationCanceledException) { }
     }
 
+    private static string FirstLine(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return "";
+        s = string.Join(" ", s.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        return s.Length > 220 ? s[..220] + "…" : s;
+    }
+
     public static HealthReport Scan()
     {
         var r = new HealthReport();
@@ -213,32 +261,53 @@ public sealed class Telemetry : IDisposable
                 "*[System[(Level=1 or Level=2) and TimeCreated[timediff(@SystemTime) <= 86400000]]]")
             { ReverseDirection = true };
             using var rd = new EventLogReader(q);
+            var groups = new Dictionary<(string, int), (int count, DateTime last, string msg)>();
             for (EventRecord? ev = rd.ReadEvent(); ev != null; ev = rd.ReadEvent())
             {
                 r.ErrorCount24h++;
+                string prov = ev.ProviderName ?? "?"; int id = ev.Id;
                 if (r.RecentErrors.Count < 5)
-                    r.RecentErrors.Add($"{ev.TimeCreated:HH:mm} · {ev.ProviderName} ({ev.Id})");
+                    r.RecentErrors.Add($"{ev.TimeCreated:HH:mm} · {prov} ({id})");
+                var key = (prov, id);
+                if (groups.TryGetValue(key, out var g)) groups[key] = (g.count + 1, g.last, g.msg);
+                else
+                {
+                    // a leitura vem do mais novo para o mais antigo: a 1ª ocorrência é a última do grupo
+                    string msg = "";
+                    if (groups.Count < 40)
+                    {
+                        try { msg = FirstLine(ev.FormatDescription()); } catch { }
+                    }
+                    groups[key] = (1, ev.TimeCreated ?? DateTime.Now, msg);
+                }
                 ev.Dispose();
                 if (r.ErrorCount24h >= 500) break;
             }
+            r.ErrorGroups = groups.Select(kv => new ErrorGroup(kv.Key.Item1, kv.Key.Item2, kv.Value.count, kv.Value.last, kv.Value.msg))
+                .OrderByDescending(x => x.Count).ThenByDescending(x => x.Last).Take(15).ToList();
         }
         catch { }
-        if (r.ErrorCount24h >= 50) r.Alerts.Add(new(Sev.Bad, "Muitos erros no sistema", $"{r.ErrorCount24h} erros/críticos nas últimas 24 h."));
-        else if (r.ErrorCount24h >= 10) r.Alerts.Add(new(Sev.Warn, "Erros no Event Log", $"{r.ErrorCount24h} erros nas últimas 24 h."));
+        if (r.ErrorCount24h >= 50) r.Alerts.Add(new(Sev.Bad, "Muitos erros no sistema", $"{r.ErrorCount24h} erros/críticos nas últimas 24 h.", "errors"));
+        else if (r.ErrorCount24h >= 10) r.Alerts.Add(new(Sev.Warn, "Erros no Event Log", $"{r.ErrorCount24h} erros nas últimas 24 h.", "errors"));
 
         // Saúde física dos discos
         try
         {
             using var s = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage",
-                "SELECT FriendlyName, HealthStatus, MediaType FROM MSFT_PhysicalDisk");
+                "SELECT FriendlyName, HealthStatus, MediaType, Size FROM MSFT_PhysicalDisk");
             var parts = new List<string>();
             foreach (ManagementBaseObject d in s.Get())
             {
                 int h = Convert.ToInt32(d["HealthStatus"] ?? 5);
                 string hs = h switch { 0 => "Saudável", 1 => "Aviso", 2 => "Não saudável", _ => "Desconhecido" };
-                parts.Add($"{d["FriendlyName"]}: {hs}");
-                if (h == 1) r.Alerts.Add(new(Sev.Warn, "Disco com aviso de saúde", d["FriendlyName"]?.ToString() ?? ""));
-                if (h == 2) r.Alerts.Add(new(Sev.Bad, "Disco NÃO saudável", d["FriendlyName"]?.ToString() ?? ""));
+                string fn = (d["FriendlyName"]?.ToString() ?? "?").Trim();
+                int mt = Convert.ToInt32(d["MediaType"] ?? 0);
+                string media = mt switch { 3 => "HD", 4 => "SSD", 5 => "SCM", _ => "Disco" };
+                double sz = 0; try { sz = Convert.ToDouble(d["Size"] ?? 0) / 1073741824.0; } catch { }
+                r.PhysDisks.Add(new PhysDisk(fn, media, hs, h, sz));
+                parts.Add($"{fn}: {hs}");
+                if (h == 1) r.Alerts.Add(new(Sev.Warn, "Disco com aviso de saúde", fn, "disk"));
+                if (h == 2) r.Alerts.Add(new(Sev.Bad, "Disco NÃO saudável", fn, "disk"));
             }
             r.DiskHealth = string.Join(" · ", parts);
         }
@@ -251,9 +320,10 @@ public sealed class Telemetry : IDisposable
                 "SELECT DisplayName, DelayedAutoStart FROM Win32_Service WHERE StartMode='Auto' AND State='Stopped' AND ExitCode<>0");
             var names = new List<string>();
             foreach (ManagementBaseObject o in s.Get()) names.Add(o["DisplayName"]?.ToString() ?? "?");
+            r.FailedServices = names;
             if (names.Count > 0)
                 r.Alerts.Add(new(names.Count >= 4 ? Sev.Warn : Sev.Info, $"{names.Count} serviço(s) automático(s) com falha",
-                    string.Join(", ", names.Take(4)) + (names.Count > 4 ? "…" : "")));
+                    string.Join(", ", names.Take(4)) + (names.Count > 4 ? "…" : ""), "services"));
         }
         catch { }
 

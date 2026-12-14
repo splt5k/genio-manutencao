@@ -25,6 +25,9 @@ public sealed partial class MainWindow : Window
     private readonly StackPanel _procsPanel = new() { Spacing = 5 };
     private readonly StackPanel _alertsPanel = new() { Spacing = 8 };
     private readonly TextBlock _healthLine = new() { Classes = { "muted" }, FontSize = 11, TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel _tempsPanel = new() { Spacing = 7 };
+    private readonly StackPanel _physPanel = new() { Spacing = 9 };
+    private readonly Dictionary<string, TextBlock> _physTemp = new();
     private Telemetry? _telemetry;
 
     // --- cabeçalho / status ---
@@ -97,22 +100,27 @@ public sealed partial class MainWindow : Window
         foreach (var b in new[] { _modeRapido, _modeSeguro, _modeCompleto })
             b.Click += (s, _) => OnModeClicked((ToggleButton)s!);
 
-        _adminBadge.CornerRadius = new CornerRadius(7);
+        _adminBadge.CornerRadius = new CornerRadius(7); _adminBadge.VerticalAlignment = VerticalAlignment.Center;
         _adminBadge.Padding = new Thickness(9, 3);
-        var adminText = new TextBlock { FontSize = 11, FontWeight = FontWeight.SemiBold };
+        var adminText = new TextBlock { FontSize = 11, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         _adminBadge.Child = adminText;
-        if (m.IsAdmin) { adminText.Text = "ADMIN"; adminText.Foreground = Pal.B(Pal.Ok); _adminBadge.Background = Pal.B("#12281C"); }
+        if (m.IsAdmin) { adminText.Text = "ADMIN"; adminText.Foreground = Pal.B(Pal.Ok); _adminBadge.Background = Pal.B("#12281C"); ToolTip.SetTip(_adminBadge, "Executando como Administrador: o Gênio e a IA podem reparar o sistema (serviços, drivers, registro, instalação de programas)."); }
         else { adminText.Text = "SEM ADMIN"; adminText.Foreground = Pal.B(Pal.Bad); _adminBadge.Background = Pal.B("#2D1517"); ToolTip.SetTip(_adminBadge, "Abra o Gênio como Administrador para reparar o sistema."); }
 
         var engine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center, Children = { _engineDot, _engineText } };
+        ToolTip.SetTip(engine, "Estado da IA: \"IA pronta\" = motor conectado e esperando o seu pedido.");
         SetEngineState("Iniciando…", Pal.Muted);
 
         var acct = new Button { Content = "Conta", Classes = { "ghost" } };
         acct.Click += (_, _) => ShowAccountDialog();
-        var end = new Button { Content = "Encerrar atendimento", Classes = { "ghost" } };
-        end.Click += (_, _) => ShowCloseDialog();
+        var rulesBtn = new Button { Content = "Regras", Classes = { "ghost" } };
+        ToolTip.SetTip(rulesBtn, "Regras do técnico: o que a IA aprendeu e deve sempre seguir");
+        rulesBtn.Click += (_, _) => ShowRulesDialog();
+        var newAtt = new Button { Content = "Encerrar atendimento", Classes = { "ghost" } };
+        ToolTip.SetTip(newAtt, "Conclui este atendimento (fica no histórico, pode ser reaberto) e abre um novo do zero");
+        newAtt.Click += (_, _) => ConfirmNewEngagement();
 
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, VerticalAlignment = VerticalAlignment.Center, Children = { engine, _adminBadge, acct, end } };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center, Children = { engine, _adminBadge, acct, rulesBtn, newAtt } };
 
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,*"), Margin = new Thickness(18, 12) };
         Grid.SetColumn(modes, 1); Grid.SetColumn(right, 2);
@@ -173,17 +181,27 @@ public sealed partial class MainWindow : Window
         var perfCard = new StackPanel { Spacing = 0, Children = { Cap("DESEMPENHO AO VIVO"), new Border { Height = 8 }, perf, new Border { Height = 1, Background = Pal.B("#1E2636"), Margin = new Thickness(0, 12, 0, 0) }, net } };
         stack.Children.Add(Card(perfCard));
 
+        // Temperaturas
+        _tempsPanel.Children.Add(new TextBlock { Text = "Lendo sensores…", Classes = { "muted" }, FontSize = 12 });
+        stack.Children.Add(Card(new StackPanel { Spacing = 8, Children = { Cap("TEMPERATURAS"), _tempsPanel } }));
+
         // Atenção
         _alertsPanel.Children.Add(new TextBlock { Text = "Analisando a saúde do PC…", Classes = { "muted" }, FontSize = 12 });
+        _healthLine.PointerPressed += (_, e) => { if (_lastHealth?.ErrorCount24h > 0 && e.GetCurrentPoint(_healthLine).Properties.IsLeftButtonPressed) OpenErrorsDialog(); };
+        _healthLine.PointerEntered += (_, _) => { if (_lastHealth?.ErrorCount24h > 0) _healthLine.Foreground = Pal.B(Pal.Gold); };
+        _healthLine.PointerExited += (_, _) => _healthLine.ClearValue(TextBlock.ForegroundProperty);
         stack.Children.Add(Card(new StackPanel { Spacing = 8, Children = { Cap("ATENÇÃO"), _alertsPanel, _healthLine } }));
 
         // Discos
         _disksPanel.Children.Add(new TextBlock { Text = "Lendo discos…", Classes = { "muted" }, FontSize = 12 });
-        stack.Children.Add(Card(new StackPanel { Spacing = 10, Children = { Cap("DISCOS"), _disksPanel } }));
+        _physPanel.Children.Add(new TextBlock { Text = "Lendo a saúde dos discos…", Classes = { "muted" }, FontSize = 12 });
+        var sepDisks = new Border { Height = 1, Background = Pal.B("#1E2636"), Margin = new Thickness(0, 2) };
+        stack.Children.Add(Card(new StackPanel { Spacing = 10, Children = { Cap("DISCOS"), _physPanel, sepDisks, _disksPanel } }));
 
         // Processos
         _procsPanel.Children.Add(new TextBlock { Text = "Coletando…", Classes = { "muted" }, FontSize = 12 });
-        stack.Children.Add(Card(new StackPanel { Spacing = 8, Children = { Cap("MAIORES CONSUMIDORES"), _procsPanel } }));
+        var procHint = new TextBlock { Text = "Botão direito em um processo para encerrá-lo.", Classes = { "muted" }, FontSize = 10.5 };
+        stack.Children.Add(Card(new StackPanel { Spacing = 8, Children = { Cap("MAIORES CONSUMIDORES"), _procsPanel, procHint } }));
 
         return new ScrollViewer { Content = stack, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
     }
@@ -233,7 +251,7 @@ public sealed partial class MainWindow : Window
         _cpuSpark.Push(s.Cpu); _ramSpark.Push(s.MemPct);
         _ramSpark.Stroke = Pal.Gold;
         _cpuSub.Text = $"{Environment.ProcessorCount} threads";
-        _ramSub.Text = $"{s.MemUsedGb:0.0} / {s.MemTotalGb:0.0} GB";
+        _ramSub.Text = $"{Fmt.Gb(s.MemUsedGb)} / {Fmt.Gb(s.MemTotalGb)}";
         _netDown.Text = Rate(s.NetDownKBs); _netUp.Text = Rate(s.NetUpKBs);
         _uptime.Text = "Ligado há " + (s.Uptime.TotalDays >= 1 ? $"{(int)s.Uptime.TotalDays} d {s.Uptime.Hours} h" : $"{s.Uptime.Hours} h {s.Uptime.Minutes} min");
 
@@ -244,24 +262,89 @@ public sealed partial class MainWindow : Window
         {
             if (_disksPanel.Children[i] is not StackPanel sp) continue;
             var d = s.Disks[i];
-            ((TextBlock)((Grid)sp.Children[0]).Children[1]).Text = $"{d.FreeGb:0.#} GB livres de {d.TotalGb:0.#}";
+            ((TextBlock)((Grid)sp.Children[0]).Children[1]).Text = $"{Fmt.Gb(d.FreeGb)} livres de {Fmt.Gb(d.TotalGb)}";
             var bar = (ProgressBar)sp.Children[1];
             bar.Value = d.UsedPct;
             bar.Foreground = Pal.B(Pal.ForPct(d.UsedPct));
         }
 
-        // processos
+        ApplyTemps(s);
+
+        // processos (a lista é recriada a cada amostra; congela enquanto o menu ou a confirmação estão abertos)
+        if (_procFreeze) return;
         _procsPanel.Children.Clear();
         foreach (var p in s.Procs)
         {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,56,70") };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,56,76"), Background = Brushes.Transparent };
             row.Children.Add(new TextBlock { Text = p.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12 });
             var c = new TextBlock { Text = $"{p.CpuPct:0.#}%", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right, Foreground = Pal.B(p.CpuPct > 25 ? Pal.Warn : Color.Parse("#B8C2D4")) };
-            var mm = new TextBlock { Text = $"{p.MemMb:0} MB", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right, Foreground = Pal.B(Pal.Muted) };
+            var mm = new TextBlock { Text = Fmt.Mb(p.MemMb), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right, Foreground = Pal.B(Pal.Muted) };
             Grid.SetColumn(c, 1); Grid.SetColumn(mm, 2);
             row.Children.Add(c); row.Children.Add(mm);
+            AttachProcMenu(row, p);
             _procsPanel.Children.Add(row);
         }
+    }
+
+    // ---------- temperaturas ----------
+    private static IBrush TempBrush(double c, double warn, double bad) => Pal.B(c >= bad ? Pal.Bad : c >= warn ? Pal.Warn : Pal.Teal);
+
+    private static Control TempRow(string label, string value, IBrush? color = null, string? tip = null)
+    {
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var l = new TextBlock { Text = label, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+        var v = new TextBlock { Text = value, FontSize = 12, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Right, Foreground = color ?? Pal.B(Pal.Muted) };
+        Grid.SetColumn(v, 1); g.Children.Add(l); g.Children.Add(v);
+        if (tip != null) ToolTip.SetTip(g, tip);
+        return g;
+    }
+
+    private void ApplyTemps(Snapshot s)
+    {
+        _tempsPanel.Children.Clear();
+        if (!s.SensorsOpened)
+        {
+            _tempsPanel.Children.Add(new TextBlock { Text = "Sensores indisponíveis neste PC.", Classes = { "muted" }, FontSize = 12 });
+            return;
+        }
+        const string driverTip = "Ler esta temperatura exige o driver de sensores PawnIO, que não está instalado. O Gênio não instala drivers no PC do cliente.";
+
+        var cpu = s.Temps.FirstOrDefault(t => t.Group == "CPU");
+        if (cpu != null) _tempsPanel.Children.Add(TempRow("Processador", Fmt.Temp(cpu.Value), TempBrush(cpu.Value, 75, 90)));
+        else if (_lastHealth?.TempC is double z) _tempsPanel.Children.Add(TempRow("Processador (zona ACPI)", Fmt.Temp(z), TempBrush(z, 75, 90)));
+        else if (s.CpuTempUnavailable) _tempsPanel.Children.Add(TempRow("Processador", "indisponível", null, driverTip));
+
+        foreach (var g in s.Temps.Where(t => t.Group == "GPU"))
+        {
+            string label = g.Name == "Hot spot" ? "   hot spot" : "Placa de vídeo";
+            _tempsPanel.Children.Add(TempRow(label, Fmt.Temp(g.Value), TempBrush(g.Value, 80, 90), g.Name == "Hot spot" ? null : g.Name));
+        }
+
+        var board = s.Temps.Where(t => t.Group == "Placa-mãe").ToList();
+        foreach (var b in board)
+            _tempsPanel.Children.Add(TempRow(b.Name, Fmt.Temp(b.Value), TempBrush(b.Value, 70, 85)));
+        if (board.Count == 0 && s.BoardTempUnavailable)
+            _tempsPanel.Children.Add(TempRow("Placa-mãe e VRM", "indisponível", null, driverTip));
+
+        if (_tempsPanel.Children.Count == 0)
+            _tempsPanel.Children.Add(new TextBlock { Text = "Nenhum sensor de temperatura legível.", Classes = { "muted" }, FontSize = 12 });
+
+        // temperatura de cada disco, na linha do disco físico
+        foreach (var d in s.Temps.Where(t => t.Group == "Disco"))
+        {
+            var key = _physTemp.Keys.FirstOrDefault(k => SameDisk(k, d.Name));
+            if (key == null) continue;
+            bool hd = key.StartsWith("HD|");
+            _physTemp[key].Text = Fmt.Temp(d.Value);
+            _physTemp[key].Foreground = TempBrush(d.Value, hd ? 45 : 60, hd ? 55 : 70);
+        }
+    }
+
+    private static string NormDisk(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+    private static bool SameDisk(string physKey, string sensorName)
+    {
+        string a = NormDisk(physKey[(physKey.IndexOf('|') + 1)..]), b = NormDisk(sensorName);
+        return a.Length > 3 && b.Length > 3 && (a.Contains(b) || b.Contains(a));
     }
 
     private void RebuildDisks(List<DiskVm> disks)
@@ -284,24 +367,60 @@ public sealed partial class MainWindow : Window
         if (h.Alerts.Count == 0)
             _alertsPanel.Children.Add(AlertRow(Sev.Info, "Nenhum alerta", "Sem pendências críticas detectadas agora.", ok: true));
         foreach (var a in h.Alerts.OrderByDescending(a => a.Severity))
-            _alertsPanel.Children.Add(AlertRow(a.Severity, a.Title, a.Detail));
-        var bits = new List<string>();
-        if (h.DiskHealth.Length > 0) bits.Add("Discos: " + h.DiskHealth);
-        if (h.TempC is double t) bits.Add($"Temp: {t:0} °C");
-        bits.Add($"Erros 24h: {h.ErrorCount24h}");
-        _healthLine.Text = string.Join("  ·  ", bits);
+        {
+            var alert = a;
+            _alertsPanel.Children.Add(AlertRow(a.Severity, a.Title, a.Detail, false, () => ShowAlertDialog(alert)));
+        }
+        _healthLine.Text = h.ErrorCount24h > 0 ? $"Erros nas últimas 24 h: {h.ErrorCount24h}  ·  ver detalhes ›" : "Nenhum erro nas últimas 24 h.";
+        _healthLine.Cursor = h.ErrorCount24h > 0 ? new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) : Avalonia.Input.Cursor.Default;
+        ToolTip.SetTip(_healthLine, h.ErrorCount24h > 0 ? "Ver os erros e analisar com a IA" : null);
         _lastHealth = h;
+        RebuildPhys(h.PhysDisks);
     }
 
-    private static Control AlertRow(Sev sev, string title, string detail, bool ok = false)
+    /// <summary>Um disco físico por linha: saúde, modelo, tipo, tamanho e (quando lida) a temperatura.</summary>
+    private void RebuildPhys(List<PhysDisk> disks)
+    {
+        _physPanel.Children.Clear(); _physTemp.Clear();
+        if (disks.Count == 0)
+        {
+            _physPanel.Children.Add(new TextBlock { Text = "Saúde dos discos indisponível.", Classes = { "muted" }, FontSize = 12 });
+            return;
+        }
+        foreach (var d in disks.OrderBy(d => d.Name))
+        {
+            var color = d.HealthCode switch { 0 => Pal.Ok, 1 => Pal.Warn, 2 => Pal.Bad, _ => Pal.Muted };
+            var dot = new Ellipse { Width = 9, Height = 9, Fill = Pal.B(color), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 9, 0) };
+            var name = new TextBlock { Text = d.Name, FontWeight = FontWeight.SemiBold, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis };
+            var sub = new TextBlock { Text = $"{d.Media} · {Fmt.Gb(d.SizeGb)} · {d.Health}", Classes = { "muted" }, FontSize = 11 };
+            var texts = new StackPanel { Spacing = 1, Children = { name, sub } };
+            var temp = new TextBlock { Text = "", FontSize = 12.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+            _physTemp[$"{d.Media}|{d.Name}"] = temp;
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+            Grid.SetColumn(texts, 1); Grid.SetColumn(temp, 2);
+            row.Children.Add(dot); row.Children.Add(texts); row.Children.Add(temp);
+            _physPanel.Children.Add(row);
+        }
+    }
+
+    private static Control AlertRow(Sev sev, string title, string detail, bool ok = false, Action? onClick = null)
     {
         var c = ok ? Pal.Ok : sev switch { Sev.Bad => Pal.Bad, Sev.Warn => Pal.Warn, _ => Pal.Teal };
         var bar = new Border { Width = 3, CornerRadius = new CornerRadius(2), Background = Pal.B(c) };
         var texts = new StackPanel { Spacing = 1, Children = { new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, FontSize = 12.5, TextWrapping = TextWrapping.Wrap }, new TextBlock { Text = detail, Classes = { "muted" }, FontSize = 11.5, TextWrapping = TextWrapping.Wrap } } };
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
         texts.Margin = new Thickness(10, 0, 0, 0); Grid.SetColumn(texts, 1);
         g.Children.Add(bar); g.Children.Add(texts);
-        return g;
+        if (onClick == null || ok) return g;
+
+        var arrow = new TextBlock { Text = "›", FontSize = 18, Foreground = Pal.B(Pal.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 2, 0) };
+        Grid.SetColumn(arrow, 2); g.Children.Add(arrow);
+        var box = new Border { Child = g, CornerRadius = new CornerRadius(6), Padding = new Thickness(4, 3), Background = Brushes.Transparent, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
+        ToolTip.SetTip(box, "Ver detalhes e analisar com a IA");
+        box.PointerEntered += (_, _) => box.Background = Pal.B("#1A2231");
+        box.PointerExited += (_, _) => box.Background = Brushes.Transparent;
+        box.PointerPressed += (_, e) => { if (e.GetCurrentPoint(box).Properties.IsLeftButtonPressed) onClick(); };
+        return box;
     }
 
     private HealthReport? _lastHealth;

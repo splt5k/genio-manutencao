@@ -44,7 +44,12 @@ public sealed partial class MainWindow
         _tabChat.IsChecked = true;
         _tabChat.Click += (_, _) => ShowTab(true);
         _tabHist.Click += (_, _) => ShowTab(false);
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(24, 14, 24, 0), Children = { _tabChat, _tabHist } };
+        _exportBtn = new Button { Content = "Exportar PDF", Classes = { "ghost" }, Padding = new Thickness(12, 6), VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(_exportBtn, "Salva a conversa inteira em PDF na pasta Dados\\exportar");
+        _exportBtn.Click += async (_, _) => await ExportChatAsync();
+        var tabsLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { _tabChat, _tabHist } };
+        Grid.SetColumn(_exportBtn, 1);
+        var tabs = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(24, 14, 24, 0), Children = { tabsLeft, _exportBtn } };
 
         // chat
         _chatScroll.Content = _chatPanel;
@@ -94,6 +99,7 @@ public sealed partial class MainWindow
     {
         _tabChat.IsChecked = chat; _tabHist.IsChecked = !chat;
         _chatView.IsVisible = chat; _histView.IsVisible = !chat;
+        if (_exportBtn != null) _exportBtn.IsVisible = chat;
         if (!chat) RefreshHistory();
     }
 
@@ -142,6 +148,7 @@ public sealed partial class MainWindow
                 ShowBanner("Atendimento em andamento retomado", "O Gênio foi reaberto neste mesmo boot. A conversa anterior continua disponível.", Pal.Gold, withHistory: true, resumeButton: true);
                 break;
         }
+        if (store.Arrival is Arrival.SameBootResume or Arrival.RebootResume) RestoreChat();
         if (Enum.TryParse<EngineMode>(store.State.Mode, true, out var saved)) { _mode = saved; SyncModeButtons(); }
 
         StartTelemetry();
@@ -173,6 +180,35 @@ public sealed partial class MainWindow
             case "unlock": ShowUnlock(); break;
             case "onboard": ShowOnboarding(); break;
             case "password": ShowCreatePassword("{}"); break;
+#if DEBUG
+            case "alert":
+                await Task.Delay(9000);   // espera a 1ª varredura de saúde
+                OpenErrorsDialog();
+                break;
+            case "killconfirm": ConfirmKill(Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? ""); break;
+            case "kill": await KillAsync(Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? ""); Paths.Log("demo: kill concluído"); break;
+            case "md":
+                ShowTab(true); if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
+                AddUserBubble("por que vc usou driver generico?"); AppSession.Store.AppendChat("user", "por que vc usou driver generico?"); BeginLiveBubble();
+                FinishTurn("Boa cobrança. Segue a explicação direta dos três pontos:\n\n### 1. Por que foi usado o `Microsoft IPP Class Driver`\n- Na verificação do repositório de drivers (`Get-PrinterDriver` e `pnputil /enum-drivers`), não havia nenhum driver **Kyocera** presente.\n- O `Microsoft IPP Class Driver` é nativo do Windows 11.\n\n### 2. Driver Nativo vs. Oficial\n| Aspecto | Nativo (`Microsoft IPP Class Driver`) | Oficial (`Kyocera KX Driver`) |\n|---|---|---|\n| **Impressão básica** | Funciona (A4, duplex) | Funciona |\n| **Recursos avançados** | Limitado ao padrão IPP | Libera **códigos de departamento** |\n| **Scanner no PC** | Não instala driver de scanner | Junto com o pacote TWAIN/WIA ou *Kyocera Quick Scan* |\n\n### 3. Você consegue escanear do painel?\n- **Não**, nem com o IPP.\n  1. Neste PC: criar uma pasta via SMB.\n  2. Na impressora: cadastrar este PC no Livro de Endereços.\n\n---\nTexto final.\n\n```mudancas\n- Driver oficial Kyocera KX instalado | Remover em Impressoras > Propriedades do servidor de impressão\n- Impressora padrão alterada para ECOSYS M2640idw | Definir outra como padrão\n```"); break;
+            case "histdet": await Task.Delay(6000); ShowTab(false); ShowEngagement(AppSession.Store.ReadEngagements().Last(), Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") == "chg"); break;
+            case "newatt": await Task.Delay(6000); await StartNewEngagementAsync(); break;
+            case "pause": await Task.Delay(5000); FinishAndClose(false); break;
+            case "reopen": await Task.Delay(6000); await ReopenEngagementAsync(AppSession.Store.ReadEngagements().First()); break;
+            case "rule":
+                ShowTab(true); if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
+                AddUserBubble("nunca instala driver generico, usa o oficial!"); AppSession.Store.AppendChat("user", "nunca instala driver generico, usa o oficial!"); BeginLiveBubble();
+                FinishTurn("Entendido, você tem razão. Vou buscar o driver oficial do fabricante daqui em diante.\n\n```regra\nInstale sempre o driver oficial do fabricante; nunca use o genérico do Windows sem avisar o técnico.\n```"); break;
+            case "rulesdlg": await Task.Delay(7000); Rules.Add("Responda sempre em português."); ShowRulesDialog(); Paths.Log("demo: ctx=" + Prompts.Context(AppSession.Machine, _mode, null).Contains("Responda sempre em português")); break;
+            case "export": await Task.Delay(8000); await ExportChatAsync(); Paths.Log("demo: export ok"); break;
+            case "menu":
+                await Task.Delay(9000);
+                foreach (var r in _procsPanel.Children.OfType<Grid>().Where(r => (r.Children[0] as TextBlock)?.Text == (Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? "svchost")).Take(1)) r.ContextMenu?.Open(r);
+                await Task.Delay(4000);
+                Paths.Log("demo: freeze=" + _procFreeze);
+                break;
+            case "killprot": ConfirmKill("svchost"); Paths.Log("demo: svchost overlay=" + _overlay.IsVisible); break;
+#endif
         }
     }
 
@@ -237,7 +273,7 @@ public sealed partial class MainWindow
         switch (e.Kind)
         {
             case EngineEventKind.Ready:
-                if (!string.IsNullOrEmpty(e.ConversationId) && !e.ConversationId.StartsWith("demo-")) { AppSession.Store.State.ConversationId = e.ConversationId; AppSession.Store.Save(); }
+                if (!string.IsNullOrEmpty(e.ConversationId) && !e.ConversationId.StartsWith("demo-")) { AppSession.Store.State.ConversationId = e.ConversationId; AppSession.Store.Save(); AppSession.Store.NoteConversation(e.ConversationId); }
                 break;
             case EngineEventKind.Delta:
                 _sb?.Append(e.Text); _dirty = true;
@@ -253,6 +289,7 @@ public sealed partial class MainWindow
                 }
                 break;
             case EngineEventKind.TurnDone:
+                if (!string.IsNullOrEmpty(e.ConversationId) && !e.ConversationId.StartsWith("demo-")) { AppSession.Store.State.ConversationId = e.ConversationId; AppSession.Store.Save(); AppSession.Store.NoteConversation(e.ConversationId); }
                 FinishTurn(e.Text);
                 break;
             case EngineEventKind.Error:
@@ -301,6 +338,7 @@ public sealed partial class MainWindow
 
         AddUserBubble(display);
         AppSession.Store.Log("usuario", PcStore.Trunc(display, 400));
+        AppSession.Store.AppendChat("user", display);
 
         _lastPrompt = prompt; _lastBroad = broad; _turnInFlight = true;
         string payload = ComposePayload(prompt, broad);
@@ -324,10 +362,11 @@ public sealed partial class MainWindow
         var payload = new StringBuilder();
         if (!_contextSent)
         {
-            payload.AppendLine(Prompts.Context(AppSession.Machine, _mode, _resumeText));
+            payload.AppendLine(Prompts.Context(AppSession.Machine, _mode, _resumeText)); _newRules.Clear();
             _contextSent = true; _resumeText = null; _modePrefix = null;
         }
         else if (_modePrefix != null) { payload.AppendLine($"[{_modePrefix}]"); _modePrefix = null; }
+        if (_newRules.Count > 0) { foreach (var r in _newRules) payload.AppendLine($"[NOVA REGRA DO TÉCNICO, vale daqui em diante: {r}]"); _newRules.Clear(); }
         if (broad && _mode != EngineMode.Completo) payload.AppendLine("[O técnico autorizou investigação ampla neste pedido.]");
         payload.Append(prompt);
         return payload.ToString();
@@ -340,7 +379,7 @@ public sealed partial class MainWindow
         AppSession.Store.State.ConversationId = null; AppSession.Store.Save();
         AppSession.Store.Log("nota", "Conversa anterior não encontrada; nova conversa iniciada com o resumo.");
         _contextSent = false;
-        _resumeText = AppSession.Store.BuildResumeSummary();
+        _resumeText = AppSession.Store.BuildEngagementSummary(AppSession.Store.CurrentEngagement()?.Number ?? 0);
         bool resend = _turnInFlight;
         await StartEngineAsync();
         if (resend && _engine != null)
@@ -370,7 +409,7 @@ public sealed partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Right,
             Child = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Pal.B("#FFE9B8") }
         };
-        _chatPanel.Children.Add(b); ScrollEnd();
+        _chatPanel.Children.Add(new StackPanel { Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right, Children = { b, BubbleActions(text, true) } }); ScrollEnd();
     }
 
     private void BeginLiveBubble()
@@ -386,7 +425,7 @@ public sealed partial class MainWindow
         {
             Background = Pal.B("#10151D"), BorderBrush = Pal.B("#232C3B"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(14, 14, 14, 4), Padding = new Thickness(14, 10), MaxWidth = 760,
-            Child = new StackPanel { Spacing = 8, Children = { activity, _liveContent } }
+            Child = _liveCardPanel = new StackPanel { Spacing = 8, Children = { activity, _liveContent } }
         };
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), HorizontalAlignment = HorizontalAlignment.Left };
         card.Margin = new Thickness(8, 0, 0, 0); Grid.SetColumn(card, 1);
@@ -398,7 +437,7 @@ public sealed partial class MainWindow
         {
             if (!_dirty || _sb == null || _liveContent == null) return;
             _dirty = false;
-            _liveContent.Content = MarkdownLite.Build(_sb.ToString());
+            _liveContent.Content = MarkdownLite.Build(StripRules(_sb.ToString()));
             ScrollEnd();
         });
         _renderTimer.Start();
@@ -411,10 +450,14 @@ public sealed partial class MainWindow
         if (_sb != null && _liveContent != null)
         {
             string text = _sb.Length > 0 ? _sb.ToString() : (finalText ?? "");
+            var suggested = ExtractRules(ref text);
             if (text.Trim().Length > 0 && text != "(interrompido)")
             {
                 _liveContent.Content = MarkdownLite.Build(text.TrimEnd());
                 AppSession.Store.Log("ia", PcStore.Trunc(text.Trim(), 500));
+                AppSession.Store.AppendChat("ia", text.TrimEnd());
+                _liveCardPanel?.Children.Add(BubbleActions(text.TrimEnd(), false));
+                foreach (var s in suggested) _liveCardPanel?.Children.Add(RuleSuggestion(s));
             }
             else if (finalText == "(interrompido)") _liveContent.Content = new TextBlock { Text = "Interrompido.", Classes = { "muted" } };
             if (_liveActivity != null) _liveActivity.Text = _stepsDone > 0 ? $"{_stepsDone} ação(ões) executada(s)" : "Concluído";
@@ -456,8 +499,11 @@ public sealed partial class MainWindow
         if (resumeButton)
         {
             var b = new Button { Content = "Continuar de onde paramos", Classes = { "primary" }, Padding = new Thickness(12, 6) };
-            b.Click += (_, _) => _ = SendUserAsync("Retome o atendimento deste PC: revise o que foi feito antes, confira se o reparo funcionou e liste o que ainda falta testar. Não altere nada ainda; me diga o que verificou.", "Continuar de onde paramos", false);
-            btns.Children.Add(b);
+            b.Click += (_, _) => { _banner.IsVisible = false; _input.Focus(); };
+            var chk = new Button { Content = "Conferir o que foi feito", Classes = { "ghost" }, Padding = new Thickness(12, 6) };
+            ToolTip.SetTip(chk, "Pede à IA para revisar o atendimento anterior (sem alterar nada)");
+            chk.Click += (_, _) => { _banner.IsVisible = false; _ = SendUserAsync("Retome o atendimento deste PC: revise o que foi feito antes, confira se o reparo funcionou e liste o que ainda falta testar. Não altere nada ainda; me diga o que verificou.", "Conferir o que foi feito", false); };
+            btns.Children.Add(b); btns.Children.Add(chk);
         }
         if (withHistory)
         {
@@ -473,7 +519,7 @@ public sealed partial class MainWindow
     private void ScrollEnd() => Dispatcher.UIThread.Post(() => _chatScroll.ScrollToEnd(), DispatcherPriority.Background);
 
     // ================= histórico =================
-    private void RefreshHistory()
+    private void RefreshRawTimeline()
     {
         _histList.Children.Clear();
         var s = AppSession.Store.State; var m = AppSession.Machine;

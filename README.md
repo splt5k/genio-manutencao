@@ -29,9 +29,10 @@ Feito para técnicos que levam a ferramenta de PC em PC: cada computador tem o s
 No chat: **Enter** envia e **Shift+Enter** quebra a linha.
 
 ## A janela
-- **Painel do PC (esquerda):** identificação do computador, **cota da conta** (percentual restante por semana e janela de 5 h, por grupo de modelos), desempenho ao vivo (CPU, memória, rede), atenção (alertas) e discos com saúde física.
-- **Conversa:** o chat com a IA, com as ações mostradas à medida que acontecem. Abaixo do campo de texto ficam as listas de **Modelo** e **Esforço**; trocar reinicia o motor mantendo a conversa.
-- **Histórico deste PC:** linha do tempo do que foi feito naquela máquina.
+- **Painel do PC (esquerda):** identificação do computador, **cota da conta** (percentual restante por semana e janela de 5 h, por grupo de modelos), desempenho ao vivo (CPU, memória, rede), **temperaturas** (placa de vídeo e discos sem instalar nada; CPU e placa-mãe só com o driver de sensores, quando ausente aparecem como "indisponível"), atenção (alertas e contador de erros clicáveis, com tela de detalhes e botão para a IA analisar), discos físicos (um por linha, com saúde e temperatura) e maiores consumidores (botão direito para **encerrar** um processo, com confirmação e proteção dos processos do sistema).
+- **Conversa:** o chat com a IA, com as ações mostradas à medida que acontecem. Abaixo do campo de texto ficam as listas de **Modelo** e **Esforço**; trocar reinicia o motor mantendo a conversa. Cada mensagem tem **Copiar** (e **Editar** / **Lembrar** nas suas), e o botão **Exportar PDF** salva a conversa em `Dados\exportar\`.
+- **Histórico deste PC:** lista de atendimentos (#1, #2…). Cada um abre com a conversa completa e a aba **Mudanças no PC** (o que a IA relatou ter alterado e como desfazer), pode ser exportado em PDF e **reaberto** com o contexto que a IA tinha. Fechar a janela pelo X **pausa** o atendimento; ao reabrir, a conversa continua de onde parou. **Encerrar atendimento** conclui o atual e abre um novo do zero.
+- **Regras:** preferências permanentes do técnico (ex.: "instale sempre o driver oficial"). A IA propõe a regra quando você a corrige e você decide se guarda; valem para todos os PCs.
 - **Conta:** mostra a conta Google e o tipo de login, os limites, permite **alterar a senha mestra**, **sair da conta** (apaga o cofre e volta ao login, para entrar com outra) e **ver o plano** no terminal do `agy`, que é o único lugar onde ele aparece.
 
 ## Modos de atendimento
@@ -59,6 +60,8 @@ O Gênio guarda o horário do último boot. Se o Windows reiniciou **e** o atend
 | `sessao.target` | Nome do alvo do Credential Manager usado pelo `agy` (não é segredo). |
 | `motor\agy.exe` | Motor de IA. |
 | `pcs\PC_xxxxxxxx\` | Perfil do computador: `state.json`, `timeline.jsonl` (histórico), `agyhome\` (conversas), `workspace\`, `unlock.dpapi`, `injetado.flag`. |
+| `regras.json` | Regras do técnico, aplicadas a todos os atendimentos. |
+| `exportar\` | PDFs/HTML das conversas exportadas. |
 | `logs\` | Registros técnicos para diagnóstico. |
 
 ## Limitações conhecidas

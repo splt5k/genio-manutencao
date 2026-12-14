@@ -32,7 +32,7 @@ public sealed partial class MainWindow
         _rootGrid.IsEnabled = false; // bloqueia o resto da tela (teclado e mouse) enquanto o diálogo está aberto
     }
 
-    private void HideOverlay() { _overlay.IsVisible = false; _overlay.Children.Clear(); _rootGrid.IsEnabled = true; }
+    private void HideOverlay() { _confirmOpen = false; _procFreeze = false; _overlay.IsVisible = false; _overlay.Children.Clear(); _rootGrid.IsEnabled = true; }
 
     private static StackPanel DialogHeader(string title, string subtitle)
     {
@@ -296,7 +296,7 @@ public sealed partial class MainWindow
     // ================= encerrar =================
     private void ShowCloseDialog()
     {
-        var card = DialogHeader("Sair do Gênio", "Escolha o que fazer com este atendimento.");
+        var card = DialogHeader("Encerrar o atendimento", "Use ao terminar o caso neste PC. Para só pausar e voltar depois, feche a janela no X: a conversa fica guardada e continua de onde parou.");
         card.Spacing = 10;
         Button Big(string title, string sub, string cls)
         {
@@ -308,17 +308,30 @@ public sealed partial class MainWindow
             Avalonia.Automation.AutomationProperties.SetName(b, title); // leitores de tela / automação enxergam o título
             return b;
         }
-        var pause = Big("Pausar (vou reiniciar ou voltar depois)", "Mantém o histórico e a conversa. Remove a sessão Google deste PC; ao reabrir, retomo de onde parei.", "primary");
-        var end = Big("Encerrar o atendimento", "Fecha o caso: remove a sessão Google e a senha lembrada deste PC. O histórico fica salvo no pendrive.", "ghost");
+        var pause = new Button();
+        var end = Big("Encerrar e sair", "Fecha o caso: remove a sessão Google e a senha lembrada deste PC. O histórico e as conversas ficam salvos no pendrive.", "primary");
         var cancel = new Button { Content = "Cancelar", Classes = { "ghost" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-        pause.Click += (_, _) => FinishAndClose(false);
+
         end.Click += (_, _) => FinishAndClose(true);
         cancel.Click += (_, _) => { if (_engine != null || !Vault.Exists || AppSession.Password != null) HideOverlay(); else BeginAuthAfterCancel(); };
-        card.Children.Add(pause); card.Children.Add(end); card.Children.Add(cancel);
+        card.Children.Add(end); card.Children.Add(cancel);
         ShowOverlay(card);
     }
 
     private void BeginAuthAfterCancel() => _ = BeginAuthAsync();
+
+    /// <summary>Fechar no X pausa o atendimento direto; só pergunta quando a IA está no meio de uma resposta.</summary>
+    private void ShowBusyCloseDialog()
+    {
+        var card = DialogHeader("A IA ainda está trabalhando", "Se sair agora, a resposta e a ação em andamento serão interrompidas. O atendimento fica pausado e continua de onde parou.");
+        card.Spacing = 12;
+        var go = new Button { Content = "Sair e pausar", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var stay = new Button { Content = "Continuar aguardando", Classes = { "ghost" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+        go.Click += (_, _) => FinishAndClose(false);
+        stay.Click += (_, _) => HideOverlay();
+        card.Children.Add(go); card.Children.Add(stay);
+        ShowOverlay(card);
+    }
 
     private void FinishAndClose(bool endEngagement)
     {
@@ -335,7 +348,8 @@ public sealed partial class MainWindow
         if (AppSession.Password == null)
         {
             try { SessionGuard.Release(AppSession.Machine.MachineId, null); } catch { }
-            try { AppSession.Store.State.EngagementOpen = false; AppSession.Store.Save(); } catch { }
+            // só fecha o atendimento se ele nasceu agora e nunca chegou a ser usado; um atendimento retomado continua pausado
+            try { if (AppSession.Store.Arrival is Arrival.NewPc or Arrival.KnownPc) { AppSession.Store.State.EngagementOpen = false; AppSession.Store.Save(); } } catch { }
             _cleaned = true; _closeConfirmed = true; return;
         }
         if (e.CloseReason == WindowCloseReason.OSShutdown || e.CloseReason == WindowCloseReason.ApplicationShutdown)
@@ -343,7 +357,10 @@ public sealed partial class MainWindow
             Cleanup(false); return;
         }
         e.Cancel = true;
-        ShowCloseDialog();
+        if (_engine?.Busy == true) { ShowBusyCloseDialog(); return; }
+        FinishAndClose(false);
+        return;
+
     }
 
     /// <summary>Salva a sessão renovada, remove a credencial do PC do cliente e fecha o atendimento (opcional).</summary>

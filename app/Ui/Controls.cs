@@ -169,6 +169,7 @@ public static class MarkdownLite
         var host = new StackPanel { Spacing = 8 };
         var lines = md.Replace("\r\n", "\n").Split('\n');
         var para = new List<string>();
+        var table = new List<string>();
         bool inCode = false;
         var code = new List<string>();
         string lang = "";
@@ -179,22 +180,94 @@ public static class MarkdownLite
             host.Children.Add(Text(string.Join("\n", para)));
             para.Clear();
         }
+        void FlushTable()
+        {
+            if (table.Count == 0) return;
+            host.Children.Add(Table(table));
+            table.Clear();
+        }
 
         foreach (var line in lines)
         {
             if (line.TrimStart().StartsWith("```"))
             {
                 if (inCode) { host.Children.Add(CodeBlock(string.Join("\n", code), lang)); code.Clear(); inCode = false; }
-                else { FlushPara(); inCode = true; lang = line.TrimStart()[3..].Trim(); }
+                else { FlushPara(); FlushTable(); inCode = true; lang = line.TrimStart()[3..].Trim(); }
                 continue;
             }
             if (inCode) { code.Add(line); continue; }
-            if (string.IsNullOrWhiteSpace(line)) { FlushPara(); continue; }
-            para.Add(line);
+            string t = line.Trim();
+            if (t.StartsWith('|')) { FlushPara(); table.Add(t); continue; }
+            FlushTable();
+            if (t.Length == 0) { FlushPara(); continue; }
+
+            var h = System.Text.RegularExpressions.Regex.Match(t, @"^(#{1,6})\s+(.*)$");
+            if (h.Success)
+            {
+                FlushPara();
+                host.Children.Add(Text(h.Groups[2].Value.Trim().Trim('*'), h.Groups[1].Length <= 2 ? 16 : 14, true));
+                continue;
+            }
+            if (System.Text.RegularExpressions.Regex.IsMatch(t, @"^([-*_])\1{2,}$"))
+            {
+                FlushPara();
+                host.Children.Add(new Border { Height = 1, Background = Pal.B("#1E2636"), Margin = new Thickness(0, 4) });
+                continue;
+            }
+            var li = System.Text.RegularExpressions.Regex.Match(line, @"^(\s*)([-*•]|\d+[.)])\s+(.*)$");
+            if (li.Success)
+            {
+                FlushPara();
+                string marker = char.IsDigit(li.Groups[2].Value[0]) ? li.Groups[2].Value : "•";
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Margin = new Thickness(6 + li.Groups[1].Length * 7, 0, 0, 0) };
+                var mk = new TextBlock { Text = marker, Foreground = Pal.B(Pal.Muted), Margin = new Thickness(0, 0, 8, 0), LineHeight = 20 };
+                var body = Text(li.Groups[3].Value);
+                Grid.SetColumn(body, 1);
+                row.Children.Add(mk); row.Children.Add(body);
+                host.Children.Add(row);
+                continue;
+            }
+            para.Add(t);
         }
         if (inCode) host.Children.Add(CodeBlock(string.Join("\n", code), lang)); // bloco ainda abrindo (streaming)
+        FlushTable();
         FlushPara();
         return host;
+    }
+
+    private static Control Table(List<string> rows)
+    {
+        static List<string> Cells(string r)
+        {
+            r = r.Trim();
+            if (r.StartsWith('|')) r = r[1..];
+            if (r.EndsWith('|')) r = r[..^1];
+            return r.Split('|').Select(c => c.Trim()).ToList();
+        }
+        var data = rows.Select(Cells)
+            .Where(c => !c.All(x => x.Length > 0 && x.All(ch => ch is '-' or ':' or ' ')))   // linha separadora |---|---|
+            .ToList();
+        if (data.Count == 0) return new Border();
+        int cols = data.Max(r => r.Count);
+        var g = new Grid();
+        for (int c = 0; c < cols; c++) g.ColumnDefinitions.Add(new ColumnDefinition(c == 0 ? GridLength.Auto : GridLength.Star));
+        for (int r = 0; r < data.Count; r++)
+        {
+            g.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            for (int c = 0; c < cols; c++)
+            {
+                var cell = Text(c < data[r].Count ? data[r][c] : "", 12.5, r == 0);
+                var box = new Border
+                {
+                    Child = cell, Padding = new Thickness(10, 6),
+                    Background = Pal.B(r == 0 ? "#1A2231" : "#10151D"),
+                    BorderBrush = Pal.B("#1E2636"), BorderThickness = new Thickness(0, 0, c < cols - 1 ? 1 : 0, 1)
+                };
+                Grid.SetRow(box, r); Grid.SetColumn(box, c);
+                g.Children.Add(box);
+            }
+        }
+        return new Border { Child = g, CornerRadius = new CornerRadius(8), ClipToBounds = true, BorderBrush = Pal.B("#1E2636"), BorderThickness = new Thickness(1, 1, 1, 0) };
     }
 
     private static Control CodeBlock(string code, string lang)
@@ -204,7 +277,7 @@ public static class MarkdownLite
         {
             Background = Pal.B("#0B0F15"), CornerRadius = new CornerRadius(8, 8, 0, 0),
             Padding = new Thickness(10, 4),
-            Child = new TextBlock { Text = string.IsNullOrEmpty(lang) ? "comando" : lang, FontSize = 10, Foreground = Pal.B(Pal.Muted) }
+            Child = new TextBlock { Text = lang == "mudancas" ? "Mudanças realizadas neste PC" : string.IsNullOrEmpty(lang) ? "comando" : lang, FontSize = 10, Foreground = Pal.B(lang == "mudancas" ? Pal.Teal : Pal.Muted) }
         };
         var body = new Border
         {
@@ -222,9 +295,11 @@ public static class MarkdownLite
         return grid;
     }
 
-    private static Control Text(string text)
+    private static Control Text(string text, double size = 0, bool bold = false)
     {
-        var tb = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 20 };
+        var tb = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = size > 0 ? double.NaN : 20 };
+        if (size > 0) tb.FontSize = size;
+        if (bold) { tb.FontWeight = FontWeight.SemiBold; tb.Foreground = Pal.B("#FFFFFF"); }
         var inl = new InlineCollection();
         // **negrito** e `código`
         int i = 0;
@@ -248,8 +323,14 @@ public static class MarkdownLite
                     i = end + 1; continue;
                 }
             }
+            if (text[i] == '*' && i + 1 < text.Length && text[i + 1] != '*' && text[i + 1] != ' ')
+            {
+                int end = text.IndexOf('*', i + 1);
+                if (end > i + 1 && text[end - 1] != ' ') { inl.Add(new Run(text[(i + 1)..end]) { FontStyle = FontStyle.Italic }); i = end + 1; continue; }
+            }
             int next = text.Length;
             int a = text.IndexOf("**", i + 1, StringComparison.Ordinal), b = text.IndexOf('`', i + 1);
+            int s1 = text.IndexOf('*', i + 1); if (s1 >= 0) next = Math.Min(next, s1);
             if (a >= 0) next = Math.Min(next, a);
             if (b >= 0) next = Math.Min(next, b);
             inl.Add(new Run(text[i..next]));
