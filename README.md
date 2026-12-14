@@ -1,50 +1,98 @@
 ﻿# Gênio da Manutenção
 
-Assistente de manutenção de PCs com IA, **portátil**: uma pasta no pendrive, um `.exe`, dois cliques. Janela própria com painel do PC em tempo real e chat com a IA, que diagnostica e repara o computador do cliente a pedido do técnico.
+[![ci](https://github.com/splt5k/genio-manutencao/actions/workflows/ci.yml/badge.svg)](https://github.com/splt5k/genio-manutencao/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/splt5k/genio-manutencao)](https://github.com/splt5k/genio-manutencao/releases)
 
-> Windows 10/11 x64. Pede privilégios de Administrador (UAC).
+Assistente de manutenção de PCs com IA, **portátil**: uma pasta no pendrive, um `.exe`, dois cliques. Abre uma janela própria com o **painel do computador em tempo real** e um **chat** em que o técnico descreve o problema e a IA diagnostica e repara a máquina do cliente.
+
+Feito para técnicos que levam a ferramenta de PC em PC: cada computador tem o seu histórico, a sessão viaja junto com a pasta e nada é deixado no cliente ao sair.
+
+> Windows 10/11 x64 · exige Administrador (UAC) · C# / .NET 10 / Avalonia
+
+## Como funciona
+- **Um executável, uma pasta.** Na primeira abertura o Gênio cria `Dados\` ao lado do `.exe`; tudo o que ele grava fica ali. Copie a pasta para outro pendrive ou PC e ela continua funcionando.
+- **Abre rápido e mostra o que faz.** A janela aparece com uma tela de preparo (etapas e barra de progresso) antes de qualquer trabalho pesado. Na 1ª abertura de um arquivo novo em cada PC pode haver uma espera antes da janela: é o antivírus examinando o `.exe` inteiro. As aberturas seguintes levam ~0,2 s.
+- **Um perfil por computador.** O ID do PC vem do UUID da placa-mãe (`PC_xxxxxxxx`). Levar a pasta para outra máquina mantém a sessão, mas cria um perfil novo e separado, sem misturar histórico.
+- **Só age quando você pede.** Ao abrir, nada é executado sozinho. A IA investiga e altera o sistema apenas depois de um pedido no chat.
 
 ## Requisitos
-- O motor de IA é o **`agy`** (CLI do Google Antigravity/Gemini). Este projeto **não inclui nem redistribui** o `agy`: você precisa dele no seu PC (instalado ou copiado) e de uma conta Google com acesso.
+- Windows 10/11 x64.
+- O motor de IA é o **`agy`** (CLI do Google Antigravity/Gemini). Este projeto **não inclui nem redistribui** o `agy`: você precisa dele e de uma conta Google com acesso.
 - Para compilar: .NET SDK 10.
 
 ## Baixar e usar
-1. Em **Releases**, baixe o `GenioManutencao-win-x64.zip` e extraia numa pasta do pendrive (ex.: `E:\GenioManutencao\`).
-2. Coloque o `agy.exe` em `Dados\motor\` (ou ao lado do `.exe`). Se ele estiver instalado em `%LOCALAPPDATA%\agy\bin`, o Gênio o encontra sozinho.
+1. Em **[Releases](https://github.com/splt5k/genio-manutencao/releases)**, baixe `GenioManutencao-win-x64.zip` (o `.sha256` ao lado serve para conferir) e extraia numa pasta do pendrive.
+2. Coloque o `agy.exe` em `Dados\motor\` ou ao lado do `.exe`. Se ele já estiver instalado em `%LOCALAPPDATA%\agy\bin`, o Gênio o encontra sozinho.
 3. Dê dois cliques no `.exe` e aceite o UAC.
-4. **Primeira abertura**: cria `Dados\` ao lado do `.exe`, abre o login Google pelo navegador e pede uma **senha mestra** para proteger a sessão.
-5. Descreva o problema ou use os atalhos. A IA só age quando você pede.
+4. **Primeira abertura:** clique em **Entrar com Google**. O navegador e uma janela de terminal abrem; conclua o login (o terminal pode pedir para escolher o plano: escolha e tecle Enter). Depois crie uma **senha mestra**, que protege a sessão no pendrive. Também é possível importar a sessão já existente no PC ou de um arquivo `.json`.
+5. Descreva o problema ou use os atalhos (Diagnóstico geral, PC lento, Internet/Rede, Disco e SMART, Erros recentes, Segurança, Windows Update, Impressão).
+
+No chat: **Enter** envia e **Shift+Enter** quebra a linha.
+
+## A janela
+- **Painel do PC (esquerda):** identificação do computador, **cota da conta** (percentual restante por semana e janela de 5 h, por grupo de modelos), desempenho ao vivo (CPU, memória, rede), atenção (alertas) e discos com saúde física.
+- **Conversa:** o chat com a IA, com as ações mostradas à medida que acontecem. Abaixo do campo de texto ficam as listas de **Modelo** e **Esforço**; trocar reinicia o motor mantendo a conversa.
+- **Histórico deste PC:** linha do tempo do que foi feito naquela máquina.
+- **Conta:** mostra a conta Google e o tipo de login, os limites, permite **alterar a senha mestra**, **sair da conta** (apaga o cofre e volta ao login, para entrar com outra) e **ver o plano** no terminal do `agy`, que é o único lugar onde ele aparece.
+
+## Modos de atendimento
+| Modo | Comportamento |
+|---|---|
+| **Rápido** | Executa o que você pedir, direto. |
+| **Seguro** | A IA descreve o que pretende fazer e espera o seu "pode" no chat antes de qualquer alteração. É confirmação pela conversa, não um bloqueio técnico do motor. |
+| **Completo** | Autoriza uma investigação ampla quando você pedir. |
+
+## Reinício no meio do reparo
+O Gênio guarda o horário do último boot. Se o Windows reiniciou **e** o atendimento estava aberto, ao reabrir ele mostra **"Reinicialização detectada — atendimento retomado"**, com **Continuar de onde paramos** e o histórico daquele PC: a IA lembra do que foi feito antes e confere se o reparo funcionou. Se o Gênio só foi fechado e reaberto no mesmo boot, o aviso é **"Atendimento em andamento retomado"** e a conversa anterior continua disponível. Reabrir sem reiniciar nunca é tratado como reinício.
+
+## Segurança
+- **Sessão criptografada:** `sessao.enc` usa AES-256-GCM com chave derivada da senha mestra (PBKDF2, 300 mil iterações). Sem a senha, não abre. Arquivo adulterado é rejeitado.
+- **Senha lembrada por PC:** `unlock.dpapi` guarda a chave protegida pelo DPAPI do usuário atual, presa àquele computador, e expira em 24 h. Em outro PC, a senha é pedida de novo.
+- **Nada fica no cliente:** a credencial é gravada no Credential Manager só durante o uso e removida ao sair (inclusive sobras de uma queda). Uma credencial que já existia no PC e não é do Gênio **nunca** é sobrescrita nem apagada.
+- **Isolamento do motor:** o `agy` roda com o perfil redirecionado para a pasta do pendrive (`Dados\pcs\<PC>\agyhome`), então conversas e dados da IA não se espalham pelo PC do cliente.
+- **Ferramentas de diagnóstico somente leitura (MCP):** o próprio `.exe` serve como servidor MCP local (`GenioManutencao.exe --mcp`), registrado no `agy` de cada PC como `genio-diagnostico`, com: resumo do sistema, saúde dos discos, erros recentes, serviços com falha, rede, maiores consumidores e Windows Update.
+- **Nunca versione** `Dados\`, `*.enc`, `*.dpapi` nem credenciais (o `.gitignore` já cobre).
+
+## O que fica em `Dados\`
+| Item | Conteúdo |
+|---|---|
+| `sessao.enc` | Sessão Google criptografada. |
+| `sessao.target` | Nome do alvo do Credential Manager usado pelo `agy` (não é segredo). |
+| `motor\agy.exe` | Motor de IA. |
+| `pcs\PC_xxxxxxxx\` | Perfil do computador: `state.json`, `timeline.jsonl` (histórico), `agyhome\` (conversas), `workspace\`, `unlock.dpapi`, `injetado.flag`. |
+| `logs\` | Registros técnicos para diagnóstico. |
+
+## Limitações conhecidas
+- O **modo Seguro** depende da confirmação pelo chat; o motor roda sem pedir aprovação por conta própria.
+- O **plano** da conta (ex.: Google AI Pro) não é exposto pelo `agy` fora do terminal interativo; por isso o botão "Ver plano".
+- A **cota** do Google oscila: respostas com erro 429 costumam passar ao repetir.
+- A 1ª abertura de um arquivo novo é mais lenta por causa do antivírus; o modo `-Leve` (abaixo) reduz esse tempo.
+- Testado em Windows 11. A retomada após reinício real do Windows e o desempenho em PCs muito fracos dependem do hardware e ainda estão em validação.
 
 ## Compilar
 ```powershell
-.\build.ps1 -AgyPath C:\caminho\agy.exe   # .exe único com o motor embutido (~150 MB), uso pessoal
-.\build.ps1 -Leve -AgyPath C:\caminho\agy.exe   # .exe menor + Dados\motor\agy.exe ao lado
-.\build.ps1 -SemMotor                      # só o .exe, sem motor (é o que o release do GitHub publica)
+.\build.ps1 -AgyPath C:\caminho\agy.exe        # .exe único com o motor embutido (~150 MB), uso pessoal
+.\build.ps1 -Leve -AgyPath C:\caminho\agy.exe  # .exe menor + Dados\motor\agy.exe ao lado
+.\build.ps1 -SemMotor                           # só o .exe, sem motor (~57 MB; é o que o release publica)
 ```
-A saída fica em `release\GenioManutencao\`. A 1ª abertura de um arquivo novo em cada PC demora porque o antivírus examina o `.exe` inteiro; as seguintes abrem em ~0,2 s.
+A saída fica em `release\GenioManutencao\`. Sem `-AgyPath`, o script procura o `agy` em `%LOCALAPPDATA%\agy\bin\agy.exe`.
 
-## O que fica em `Dados\` (viaja com a pasta)
-| Item | Conteúdo |
-|---|---|
-| `sessao.enc` | Sessão Google criptografada (AES-256-GCM, chave derivada da senha mestra via PBKDF2). Sem a senha, não abre. |
-| `sessao.target` | Nome do alvo do Credential Manager usado pelo `agy` (não é segredo). |
-| `motor\agy.exe` | Motor de IA. |
-| `pcs\PC_xxxxxxxx\` | Um perfil por computador (ID = hash do UUID da placa-mãe): `state.json`, `timeline.jsonl` (histórico), `agyhome\` (conversas), `unlock.dpapi` (senha lembrada, presa àquele PC, expira em 24 h). |
-| `logs\` | Registros técnicos. |
+## Publicar um release
+Envie uma tag `vX.Y.Z`:
+```powershell
+git tag v2.1.0
+git push origin v2.1.0
+```
+O workflow `release` compila sem o motor e publica `GenioManutencao-win-x64.zip` e o `.sha256`. O workflow `ci` compila e roda o autoteste a cada push na `main`.
 
-## Comportamento
-- **PC novo ≠ PC antigo**: zipar a pasta e abrir em outro PC mantém a sessão (pede a senha mestra), mas cria um perfil separado, sem misturar histórico.
-- **Reinício no meio do reparo**: o Gênio compara o horário de boot; se mudou e o atendimento estava aberto, mostra "Atendimento em andamento retomado" e continua a conversa e o histórico.
-- **Sessão no PC do cliente**: a credencial é gravada no Credential Manager só durante o uso e removida ao sair (inclusive sobras de uma queda). Uma credencial que já existia no PC e não é do Gênio nunca é sobrescrita nem apagada.
-- **Sair**: *Pausar* (mantém histórico e conversa, remove a sessão do PC) ou *Encerrar atendimento* (também apaga a senha lembrada).
-- **Modos**: *Rápido* (executa o que você pedir), *Seguro* (a IA descreve e espera o seu "pode" no chat antes de qualquer alteração; é confirmação pela conversa, não um bloqueio técnico do motor), *Completo* (autoriza investigação ampla quando você pedir).
-- **Painel ao vivo**: CPU, RAM, rede, discos (uso e saúde física), maiores consumidores e alertas (erros do Event Log, serviços com falha, reinício pendente, pouco espaço, temperatura quando a BIOS expõe).
-- **Conta, cota e modelo**: botão de login pelo navegador, cota restante por grupo de modelos, escolha de modelo e esforço no chat, troca de senha mestra e *Sair desta conta*. O plano da conta só aparece no terminal do `agy` (botão **Ver plano no terminal do agy**).
-
-## Ferramentas de diagnóstico (MCP)
-O próprio `.exe` serve como servidor MCP local (`GenioManutencao.exe --mcp`), registrado no `agy` de cada PC como `genio-diagnostico`. Ferramentas somente leitura: resumo do sistema, saúde dos discos, erros recentes, serviços com falha, rede, maiores consumidores e Windows Update.
+## Estrutura do repositório
+```
+app/            aplicativo (C# / .NET 10 / Avalonia): Services\ (cofre, sessão, motor, MCP) e Ui\
+tools/Pack/     comprime o motor para embutir no .exe
+build.ps1       gera a pasta final em release\GenioManutencao
+.github/        workflows de CI e de release
+```
 
 ## Desenvolvimento
-- Código em `app\` (C# / .NET 10 / Avalonia); empacotamento do motor em `tools\Pack`.
-- Variáveis de teste (só na build Debug): `GENIO_DEMO=1` (motor simulado), `GENIO_NOAUTH=1` (usa a sessão já existente no PC) e `--selftest` (cofre, histórico, reboot, credenciais).
-- Nunca versione `Dados\`, `*.enc`, `*.dpapi` nem credenciais (o `.gitignore` já cobre).
+- Variáveis de teste (só na build Debug): `GENIO_DEMO=1` (motor simulado, não gasta cota) e `GENIO_NOAUTH=1` (usa a sessão já existente no PC).
+- `GenioManutencao.exe --selftest` (build Debug) roda os testes de cofre, histórico, reinício, isolamento por PC, cache DPAPI e posse da credencial.
