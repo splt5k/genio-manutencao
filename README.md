@@ -76,14 +76,6 @@ O Gênio guarda o horário do último boot. Se o Windows reiniciou **e** o atend
 ```
 A saída fica em `release\GenioManutencao\`. Sem `-AgyPath`, o script procura o `agy` em `%LOCALAPPDATA%\agy\bin\agy.exe`. O `agy.exe` nunca é versionado neste repositório.
 
-## Publicar um release
-Envie uma tag `vX.Y.Z`:
-```powershell
-git tag v2.1.0
-git push origin v2.1.0
-```
-O workflow `release` baixa o motor da fonte oficial do Google (conferindo o SHA-512), compila o `.exe` portátil com ele embutido e publica `GenioManutencao-win-x64.zip` e o `.sha256`. O workflow `ci` compila e roda o autoteste a cada push na `main`.
-
 ## Estrutura do repositório
 ```
 app/            aplicativo (C# / .NET 10 / Avalonia): Services\ (cofre, sessão, motor, MCP) e Ui\
