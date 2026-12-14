@@ -1,0 +1,17 @@
+app/bin/
+app/obj/
+app/motor/
+tools/Pack/bin/
+tools/Pack/obj/
+release/
+Dados/
+*.enc
+*.dpapi
+*.flag
+sessao.target
+embedded_session.json
+.codegraph/
+.claude/
+.vs/
+*.user
+*.suo

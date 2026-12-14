@@ -1,0 +1,310 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace Genio.Services;
+
+public enum EngineMode { Rapido, Seguro, Completo }
+
+public enum EngineEventKind { Ready, Delta, Step, TurnDone, Error, Exited, ConversationLost }
+
+public sealed record EngineEvent(
+    EngineEventKind Kind,
+    string Text = "",
+    string StepType = "",
+    string StepState = "",
+    string? ConversationId = null,
+    bool IsQuota = false);
+
+public interface IEngine : IAsyncDisposable
+{
+    event Action<EngineEvent>? Event;
+    bool IsRunning { get; }
+    bool Busy { get; }
+    Task StartAsync();
+    Task SendAsync(string text);
+    /// <summary>Interrompe o turno em andamento (reinicia o processo mantendo a conversa).</summary>
+    Task CancelAsync();
+}
+
+/// <summary>Ponte com o agy via stream-json (um processo, uma conversa, vários turnos).</summary>
+public sealed class AgyEngine : IEngine
+{
+    private readonly string _agyPath;
+    private readonly string _machineId;
+    private readonly EngineMode _mode;
+    private readonly string _model;
+    private string? _conversationId;
+    private Process? _proc;
+    private StreamWriter? _stdin;
+    private int _busy;
+    private int _stopping;
+    private bool _suppressResult;
+
+    public event Action<EngineEvent>? Event;
+    public string? ConversationId => _conversationId;
+    public bool IsRunning => _proc is { HasExited: false };
+    public bool Busy => Volatile.Read(ref _busy) == 1;
+
+    public AgyEngine(string agyPath, string machineId, EngineMode mode, string? conversationId, string model = "")
+    {
+        _agyPath = agyPath; _machineId = machineId; _mode = mode; _conversationId = conversationId; _model = model;
+    }
+
+    /// <summary>Registra (ou atualiza o caminho de) o servidor MCP de diagnóstico no agy deste PC. Falha aqui nunca impede o chat.</summary>
+    private void RegisterMcp(string home)
+    {
+        try
+        {
+            string? self = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(self)) return;
+            var psi = new ProcessStartInfo(_agyPath)
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                WorkingDirectory = Paths.Workspace(_machineId),
+            };
+            foreach (var a in new[] { "mcp", "add", "genio-diagnostico", "--", self, "--mcp" }) psi.ArgumentList.Add(a);
+            psi.Environment["USERPROFILE"] = home;
+            psi.Environment["HOME"] = home;
+            using var p = Process.Start(psi);
+            if (p != null && !p.WaitForExit(8000)) { try { p.Kill(true); } catch { } }
+        }
+        catch (Exception ex) { Paths.Log("mcp add: " + ex.Message); }
+    }
+
+    public Task StartAsync()
+    {
+        Paths.EnsurePc(_machineId);
+        string home = Paths.AgyHome(_machineId);
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = _agyPath,
+            WorkingDirectory = Paths.Workspace(_machineId),
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (var a in new[] { "--input-format", "stream-json", "--output-format", "stream-json", "-p=" })
+            psi.ArgumentList.Add(a);
+        // O print mode do agy não tem como responder a pedidos de aprovação; por isso o motor sempre aprova sozinho
+        // e o modo Seguro é garantido pela conversa (a IA descreve e espera o "pode" do técnico; ver Prompts.ModeNote).
+        psi.ArgumentList.Add("--dangerously-skip-permissions");
+        if (_model.Length > 0) { psi.ArgumentList.Add("--model"); psi.ArgumentList.Add(_model); }
+        if (!string.IsNullOrEmpty(_conversationId))
+        {
+            psi.ArgumentList.Add("--conversation");
+            psi.ArgumentList.Add(_conversationId);
+        }
+        // Todo o estado do agy (conversas, cache) vai para a pasta deste PC no pendrive.
+        psi.Environment["USERPROFILE"] = home;
+        psi.Environment["HOME"] = home;
+
+        RegisterMcp(home);
+
+        _proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        _proc.Exited += (_, _) =>
+        {
+            if (Volatile.Read(ref _stopping) == 0) Emit(new EngineEvent(EngineEventKind.Exited, "O motor de IA foi encerrado."));
+        };
+        _proc.Start();
+        _stdin = _proc.StandardInput;
+        _stdin.AutoFlush = true;
+        _ = Task.Run(() => ReadLoop(_proc.StandardOutput));
+        _ = Task.Run(() => ErrLoop(_proc.StandardError));
+        Paths.Log($"agy iniciado (modo {_mode}, conversa {_conversationId ?? "nova"})");
+        return Task.CompletedTask;
+    }
+
+    public async Task SendAsync(string text)
+    {
+        if (_stdin == null || !IsRunning) throw new InvalidOperationException("Motor parado.");
+        Interlocked.Exchange(ref _busy, 1);
+        string line = JsonSerializer.Serialize(new
+        {
+            @event = "user",
+            message = new { content = text }
+        });
+        await _stdin.WriteLineAsync(line);
+    }
+
+    public async Task CancelAsync()
+    {
+        await StopProcessAsync();
+        Interlocked.Exchange(ref _busy, 0);
+        Interlocked.Exchange(ref _stopping, 0);
+        await StartAsync();
+        Emit(new EngineEvent(EngineEventKind.TurnDone, "(interrompido)"));
+    }
+
+    private async Task ReadLoop(StreamReader r)
+    {
+        try
+        {
+            string? line;
+            while ((line = await r.ReadLineAsync()) != null)
+            {
+                if (line.Length == 0) continue;
+                if (line[0] != '{') { HandleText(line); continue; }
+                try { HandleJson(line); }
+                catch (JsonException) { HandleText(line); }
+            }
+        }
+        catch { }
+    }
+
+    private async Task ErrLoop(StreamReader r)
+    {
+        try
+        {
+            string? line;
+            while ((line = await r.ReadLineAsync()) != null) { if (line.Length > 0) HandleText(line); }
+        }
+        catch { }
+    }
+
+    private void HandleText(string line)
+    {
+        Paths.Log("agy: " + line);
+        // "error: ..." / "AGY_ERROR: ..." já chegam também no evento result; aqui só registramos em log,
+        // exceto a conversa inexistente (ex.: pasta do agy apagada): o app recomeça com o resumo do histórico.
+        if (!string.IsNullOrEmpty(_conversationId)
+            && line.Contains("conversation", StringComparison.OrdinalIgnoreCase)
+            && line.Contains("not found", StringComparison.OrdinalIgnoreCase))
+        {
+            Interlocked.Exchange(ref _stopping, 1);
+            _suppressResult = true;
+            Emit(new EngineEvent(EngineEventKind.ConversationLost));
+        }
+    }
+
+    private void HandleJson(string line)
+    {
+        using var doc = JsonDocument.Parse(line);
+        var root = doc.RootElement;
+        string ev = root.TryGetProperty("event", out var e) ? e.GetString() ?? "" : "";
+        switch (ev)
+        {
+            case "init":
+                if (root.TryGetProperty("conversation_id", out var cid)) _conversationId = cid.GetString();
+                Emit(new EngineEvent(EngineEventKind.Ready, ConversationId: _conversationId));
+                break;
+            case "step_update":
+                {
+                    var su = root.GetProperty("step_update");
+                    string id = su.TryGetProperty("conversation_id", out var c) ? c.GetString() ?? "" : "";
+                    if (id != "") _conversationId = id;
+                    string type = su.TryGetProperty("step_type", out var t) ? t.GetString() ?? "" : "";
+                    string state = su.TryGetProperty("state", out var s) ? s.GetString() ?? "" : "";
+                    string delta = su.TryGetProperty("text_delta", out var d) ? d.GetString() ?? "" : "";
+                    if (type == "agent_response" && delta.Length > 0)
+                        Emit(new EngineEvent(EngineEventKind.Delta, delta, type, state, _conversationId));
+                    else if (type is not ("user_input" or "agent_response" or "error_message"))
+                    {
+                        Paths.Log($"passo: {type} {state}");
+                        Emit(new EngineEvent(EngineEventKind.Step, "", type, state, _conversationId));
+                    }
+                    break;
+                }
+            case "result":
+                {
+                    if (_suppressResult) { _suppressResult = false; break; }
+                    var res = root.GetProperty("result");
+                    string status = res.TryGetProperty("status", out var st) ? st.GetString() ?? "" : "";
+                    Interlocked.Exchange(ref _busy, 0);
+                    if (status == "SUCCESS")
+                        Emit(new EngineEvent(EngineEventKind.TurnDone,
+                            res.TryGetProperty("response", out var rp) ? rp.GetString() ?? "" : "",
+                            ConversationId: _conversationId));
+                    else
+                    {
+                        string err = res.TryGetProperty("error", out var er) ? er.GetString() ?? "Erro desconhecido." : "Erro desconhecido.";
+                        bool quota = err.Contains("quota", StringComparison.OrdinalIgnoreCase)
+                                     || err.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase);
+                        Emit(new EngineEvent(EngineEventKind.Error, err, IsQuota: quota));
+                    }
+                    break;
+                }
+        }
+    }
+
+    private void Emit(EngineEvent e)
+    {
+        try { Event?.Invoke(e); } catch (Exception ex) { Paths.Log("Erro no handler: " + ex.Message); }
+    }
+
+    private async Task StopProcessAsync()
+    {
+        Interlocked.Exchange(ref _stopping, 1);
+        try { _stdin?.Close(); } catch { }
+        var p = _proc;
+        if (p != null)
+        {
+            try
+            {
+                if (!p.HasExited)
+                {
+                    if (!await Task.Run(() => p.WaitForExit(800))) p.Kill(entireProcessTree: true);
+                }
+            }
+            catch { }
+            p.Dispose();
+        }
+        _proc = null; _stdin = null;
+    }
+
+    public async ValueTask DisposeAsync() => await StopProcessAsync();
+}
+
+/// <summary>Motor simulado (GENIO_DEMO=1): permite testar a interface sem gastar cota da conta.</summary>
+public sealed class DemoEngine : IEngine
+{
+    private int _busy;
+    public event Action<EngineEvent>? Event;
+    public bool IsRunning { get; private set; }
+    public bool Busy => Volatile.Read(ref _busy) == 1;
+
+    public Task StartAsync()
+    {
+        IsRunning = true;
+        Event?.Invoke(new EngineEvent(EngineEventKind.Ready, ConversationId: "demo-" + Guid.NewGuid().ToString("N")[..8]));
+        return Task.CompletedTask;
+    }
+
+    public Task SendAsync(string text)
+    {
+        Interlocked.Exchange(ref _busy, 1);
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(500);
+            Event?.Invoke(new EngineEvent(EngineEventKind.Step, "", "run_command", "ACTIVE"));
+            await Task.Delay(900);
+            Event?.Invoke(new EngineEvent(EngineEventKind.Step, "", "run_command", "DONE"));
+            string shown = text.Contains("[FIM DO CONTEXTO]") ? text[(text.IndexOf("[FIM DO CONTEXTO]") + 17)..].Trim() : text;
+            string reply = "Entendi: **" + PcStore.Trunc(shown, 60) + "**.\n\nVou checar o essencial e te aviso. Exemplo de comando:\n\n```powershell\nGet-Volume | Select DriveLetter, SizeRemaining\n```\n\nUse `sfc /scannow` só se houver sinais de corrupção.";
+            foreach (var chunk in reply.Chunk(6))
+            {
+                await Task.Delay(25);
+                Event?.Invoke(new EngineEvent(EngineEventKind.Delta, new string(chunk), "agent_response", "ACTIVE"));
+            }
+            Interlocked.Exchange(ref _busy, 0);
+            Event?.Invoke(new EngineEvent(EngineEventKind.TurnDone, reply));
+        });
+        return Task.CompletedTask;
+    }
+
+    public Task CancelAsync()
+    {
+        Interlocked.Exchange(ref _busy, 0);
+        Event?.Invoke(new EngineEvent(EngineEventKind.TurnDone, "(interrompido)"));
+        return Task.CompletedTask;
+    }
+
+    public ValueTask DisposeAsync() { IsRunning = false; return ValueTask.CompletedTask; }
+}
