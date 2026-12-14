@@ -16,16 +16,15 @@ Feito para técnicos que levam a ferramenta de PC em PC: cada computador tem o s
 - **Só age quando você pede.** Ao abrir, nada é executado sozinho. A IA investiga e altera o sistema apenas depois de um pedido no chat.
 
 ## Requisitos
-- Windows 10/11 x64.
-- O motor de IA é o **`agy`** (CLI do Google Antigravity/Gemini). Este projeto **não inclui nem redistribui** o `agy`: você precisa dele e de uma conta Google com acesso.
-- Para compilar: .NET SDK 10.
+- Windows 10/11 x64 e uma conta Google com acesso ao Gemini/Antigravity.
+- **Nada para instalar:** o `.exe` já traz tudo dentro, inclusive o motor de IA (o **`agy`**, CLI do Google Antigravity/Gemini) e o runtime do .NET.
+- Para compilar: .NET SDK 10 e o `agy.exe`.
 
 ## Baixar e usar
 1. Em **[Releases](https://github.com/splt5k/genio-manutencao/releases)**, baixe `GenioManutencao-win-x64.zip` (o `.sha256` ao lado serve para conferir) e extraia numa pasta do pendrive.
-2. Coloque o `agy.exe` em `Dados\motor\` ou ao lado do `.exe`. Se ele já estiver instalado em `%LOCALAPPDATA%\agy\bin`, o Gênio o encontra sozinho.
-3. Dê dois cliques no `.exe` e aceite o UAC.
-4. **Primeira abertura:** clique em **Entrar com Google**. O navegador e uma janela de terminal abrem; conclua o login (o terminal pode pedir para escolher o plano: escolha e tecle Enter). Depois crie uma **senha mestra**, que protege a sessão no pendrive. Também é possível importar a sessão já existente no PC ou de um arquivo `.json`.
-5. Descreva o problema ou use os atalhos (Diagnóstico geral, PC lento, Internet/Rede, Disco e SMART, Erros recentes, Segurança, Windows Update, Impressão).
+2. Dê dois cliques no `.exe` e aceite o UAC. Na primeira vez ele prepara o motor (com barra de progresso) e cria a pasta `Dados\` ao lado.
+3. **Primeira abertura:** clique em **Entrar com Google**. O navegador e uma janela de terminal abrem; conclua o login (o terminal pode pedir para escolher o plano: escolha e tecle Enter). Depois crie uma **senha mestra**, que protege a sessão no pendrive. Também é possível importar a sessão já existente no PC ou de um arquivo `.json`.
+4. Descreva o problema ou use os atalhos (Diagnóstico geral, PC lento, Internet/Rede, Disco e SMART, Erros recentes, Segurança, Windows Update, Impressão).
 
 No chat: **Enter** envia e **Shift+Enter** quebra a linha.
 
@@ -73,9 +72,9 @@ O Gênio guarda o horário do último boot. Se o Windows reiniciou **e** o atend
 ```powershell
 .\build.ps1 -AgyPath C:\caminho\agy.exe        # .exe único com o motor embutido (~150 MB), uso pessoal
 .\build.ps1 -Leve -AgyPath C:\caminho\agy.exe  # .exe menor + Dados\motor\agy.exe ao lado
-.\build.ps1 -SemMotor                           # só o .exe, sem motor (~57 MB; é o que o release publica)
+.\build.ps1 -SemMotor                           # só o .exe, sem motor (~57 MB), para desenvolvimento
 ```
-A saída fica em `release\GenioManutencao\`. Sem `-AgyPath`, o script procura o `agy` em `%LOCALAPPDATA%\agy\bin\agy.exe`.
+A saída fica em `release\GenioManutencao\`. Sem `-AgyPath`, o script procura o `agy` em `%LOCALAPPDATA%\agy\bin\agy.exe`. O `agy.exe` nunca é versionado neste repositório.
 
 ## Publicar um release
 Envie uma tag `vX.Y.Z`:
@@ -83,7 +82,7 @@ Envie uma tag `vX.Y.Z`:
 git tag v2.1.0
 git push origin v2.1.0
 ```
-O workflow `release` compila sem o motor e publica `GenioManutencao-win-x64.zip` e o `.sha256`. O workflow `ci` compila e roda o autoteste a cada push na `main`.
+O workflow `release` baixa o motor da fonte oficial do Google (conferindo o SHA-512), compila o `.exe` portátil com ele embutido e publica `GenioManutencao-win-x64.zip` e o `.sha256`. O workflow `ci` compila e roda o autoteste a cada push na `main`.
 
 ## Estrutura do repositório
 ```
