@@ -114,6 +114,7 @@ public sealed class AgyEngine : IEngine
             if (Volatile.Read(ref _stopping) == 0) Emit(new EngineEvent(EngineEventKind.Exited, "O motor de IA foi encerrado."));
         };
         _proc.Start();
+        _job?.Dispose(); _job = ProcJob.Create(); _job?.Assign(_proc);
         _stdin = _proc.StandardInput;
         _stdin.AutoFlush = true;
         _ = Task.Run(() => ReadLoop(_proc.StandardOutput));
@@ -136,7 +137,7 @@ public sealed class AgyEngine : IEngine
 
     public async Task CancelAsync()
     {
-        await StopProcessAsync();
+        await StopProcessAsync(force: true);
         Interlocked.Exchange(ref _busy, 0);
         Interlocked.Exchange(ref _stopping, 0);
         await StartAsync();
@@ -239,7 +240,9 @@ public sealed class AgyEngine : IEngine
         try { Event?.Invoke(e); } catch (Exception ex) { Paths.Log("Erro no handler: " + ex.Message); }
     }
 
-    private async Task StopProcessAsync()
+    private ProcJob? _job;
+
+    private async Task StopProcessAsync(bool force = false)
     {
         Interlocked.Exchange(ref _stopping, 1);
         try { _stdin?.Close(); } catch { }
@@ -250,12 +253,14 @@ public sealed class AgyEngine : IEngine
             {
                 if (!p.HasExited)
                 {
-                    if (!await Task.Run(() => p.WaitForExit(800))) p.Kill(entireProcessTree: true);
+                    if (force || !await Task.Run(() => p.WaitForExit(800))) p.Kill(entireProcessTree: true);
                 }
             }
             catch { }
             p.Dispose();
         }
+        try { _job?.Terminate(); } catch { }   // mata também o que o motor iniciou e se desligou do pai
+        _job?.Dispose(); _job = null;
         _proc = null; _stdin = null;
     }
 

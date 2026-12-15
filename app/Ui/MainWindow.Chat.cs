@@ -68,6 +68,7 @@ public sealed partial class MainWindow
         _input.AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift)) { e.Handled = true; _ = SendFromInputAsync(); }
+            else if (e.Key == Key.V && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { _ = PasteAsync(); }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         _sendBtn.Click += async (_, _) =>
         {
@@ -75,12 +76,16 @@ public sealed partial class MainWindow
             else await SendFromInputAsync();
         };
 
-        var inputRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var attachBtn = new Button { Content = "📎", Classes = { "ghost" }, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 16 };
+        ToolTip.SetTip(attachBtn, "Anexar imagem ou arquivo (também vale colar com Ctrl+V ou arrastar para a janela)");
+        attachBtn.Click += async (_, _) => await PickFilesAsync();
+        var inputRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+        Grid.SetColumn(_input, 1); inputRow.Children.Add(attachBtn);
         _sendBtn.Margin = new Thickness(10, 0, 0, 0); _sendBtn.VerticalAlignment = VerticalAlignment.Stretch; _sendBtn.VerticalContentAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(_sendBtn, 1);
+        Grid.SetColumn(_sendBtn, 2);
         inputRow.Children.Add(_input); inputRow.Children.Add(_sendBtn);
 
-        var bottom = new StackPanel { Spacing = 10, Margin = new Thickness(24, 6, 24, 18), Children = { _chips, inputRow, BuildModelBar() } };
+        var bottom = new StackPanel { Spacing = 10, Margin = new Thickness(24, 6, 24, 18), Children = { _chips, _attachBar, inputRow, BuildModelBar() } };
         Grid.SetRow(bottom, 1);
         Grid.SetRow(_chatScroll, 0);
         _chatView.Children.Add(_chatScroll); _chatView.Children.Add(bottom);
@@ -200,6 +205,27 @@ public sealed partial class MainWindow
                 AddUserBubble("nunca instala driver generico, usa o oficial!"); AppSession.Store.AppendChat("user", "nunca instala driver generico, usa o oficial!"); BeginLiveBubble();
                 FinishTurn("Entendido, você tem razão. Vou buscar o driver oficial do fabricante daqui em diante.\n\n```regra\nInstale sempre o driver oficial do fabricante; nunca use o genérico do Windows sem avisar o técnico.\n```"); break;
             case "rulesdlg": await Task.Delay(7000); Rules.Add("Responda sempre em português."); ShowRulesDialog(); Paths.Log("demo: ctx=" + Prompts.Context(AppSession.Machine, _mode, null).Contains("Responda sempre em português")); break;
+            case "livelog":
+                await Task.Delay(6000);
+                AddUserBubble("Diagnóstico geral"); BeginLiveBubble();
+                var lg = _liveLog;
+                AddLiveLog(lg, "think", "Vou avaliar a saúde dos discos, o uso de recursos e os erros recentes do sistema usando as ferramentas de leitura antes de priorizar os achados.");
+                AddLiveLog(lg, "tool", "Ferramenta de diagnóstico: genio_saude_discos");
+                AddLiveLog(lg, "ok", "concluído");
+                AddLiveLog(lg, "cmd", "Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | Select-Object displayName, productState; Get-MpComputerStatus | Select-Object AntivirusEnabled, RealTimeProtectionEnabled");
+                AddLiveLog(lg, "ok", "concluído");
+                AddLiveLog(lg, "edit", "Alterando hosts");
+                AddLiveLog(lg, "cmd", "sfc /scannow");
+                AddLiveLog(lg, "fail", "falhou (código 2)");
+                if (Environment.GetEnvironmentVariable("GENIO_DEMO_MSG") == "fim") { var tg = (ValueTuple<Button, ScrollViewer>)lg!.Tag!; _sb!.Append("Pronto, resumo do diagnóstico."); FinishTurn(null); await Task.Delay(1500); Paths.Log($"demo: scrollVisible={tg.Item2.IsVisible} btn={tg.Item1.Content} steps={_liveLogSteps}"); }
+                break;
+            case "attach":
+                await Task.Delay(7000);
+                foreach (var p in (Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)) await AddAttachmentFileAsync(p);
+                bool pasted = await PasteAsync();
+                Paths.Log("demo: colou=" + pasted + " anexos=" + _attachments.Count);
+                if (Environment.GetEnvironmentVariable("GENIO_DEMO_MSG") == "send") { _input.Text = "veja os anexos"; await SendFromInputAsync(); }
+                break;
             case "export": await Task.Delay(8000); await ExportChatAsync(); Paths.Log("demo: export ok"); break;
             case "menu":
                 await Task.Delay(9000);
@@ -324,9 +350,12 @@ public sealed partial class MainWindow
     private async Task SendFromInputAsync()
     {
         string text = _input.Text?.Trim() ?? "";
-        if (text.Length == 0) return;
+        if (text.Length == 0 && _attachments.Count == 0) return;
+        if (_engine == null || _engine.Busy) { SetStatus("Aguarde a resposta atual (ou clique em Parar)."); return; }
+        if (text.Length == 0) text = "Analise o(s) arquivo(s) anexado(s).";
         _input.Text = "";
-        await SendUserAsync(text, text, false);
+        var (ai, show) = TakeAttachments(text);
+        await SendUserAsync(text + ai, text + show, false);
     }
 
     private async Task SendUserAsync(string prompt, string display, bool broad)
@@ -425,13 +454,14 @@ public sealed partial class MainWindow
         {
             Background = Pal.B("#10151D"), BorderBrush = Pal.B("#232C3B"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(14, 14, 14, 4), Padding = new Thickness(14, 10), MaxWidth = 760,
-            Child = _liveCardPanel = new StackPanel { Spacing = 8, Children = { activity, _liveContent } }
+            Child = _liveCardPanel = new StackPanel { Spacing = 8, Children = { activity, BuildLiveLog(), _liveContent } }
         };
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), HorizontalAlignment = HorizontalAlignment.Left };
         card.Margin = new Thickness(8, 0, 0, 0); Grid.SetColumn(card, 1);
         row.Children.Add(logoHost); row.Children.Add(card);
         _chatPanel.Children.Add(row); ScrollEnd();
 
+        StartLiveLog();
         _renderTimer?.Stop();
         _renderTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(90), DispatcherPriority.Normal, (_, _) =>
         {
@@ -447,6 +477,7 @@ public sealed partial class MainWindow
     {
         _ = RefreshQuotaAsync();
         _renderTimer?.Stop();
+        StopLiveLog(true);
         if (_sb != null && _liveContent != null)
         {
             string text = _sb.Length > 0 ? _sb.ToString() : (finalText ?? "");

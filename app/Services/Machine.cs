@@ -14,6 +14,10 @@ public sealed class MachineInfo
     public string Cpu { get; set; } = "";
     public string RamGb { get; set; } = "";
     public string Board { get; set; } = "";
+    public List<string> Gpus { get; set; } = new();
+    public string CpuLine { get; set; } = "";
+    public string RamLine { get; set; } = "";
+    public string BoardLine { get; set; } = "";
     public DateTime BootTime { get; set; }
     public bool IsAdmin { get; set; }
 }
@@ -60,6 +64,8 @@ public static class Machine
         string man = Wmi("SELECT Manufacturer FROM Win32_BaseBoard", "Manufacturer");
         string prod = Wmi("SELECT Product FROM Win32_BaseBoard", "Product");
         m.Board = $"{man} {prod}".Trim();
+        m.Gpus = Gpu.List();
+        m.CpuLine = HwSummary.Cpu(m.Cpu); m.RamLine = HwSummary.Ram(); m.BoardLine = HwSummary.Board(man, prod);
         return m;
     }
 

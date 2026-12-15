@@ -85,6 +85,45 @@ public static class SelfTest
         }
         finally { CredStore.Delete(); CredStore.Target = old; }
 
+
+        // Transcript ao vivo: raciocínio, comando exato e resultado, lidos enquanto o arquivo cresce
+        try
+        {
+            string tf = Path.Combine(Path.GetTempPath(), "genio_tx_" + Guid.NewGuid().ToString("N")[..6] + ".jsonl");
+            File.WriteAllText(tf, "{\"step_index\":0,\"type\":\"USER_INPUT\",\"content\":\"antigo\"}\n");
+            var got = new List<string>();
+            using (var tx = new LiveTranscript(tf))
+            {
+                tx.Entry += (k, t) => { lock (got) got.Add(k + ":" + t); };
+                tx.Start();
+                File.AppendAllText(tf, "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"thinking\":\"Vou checar o disco.\",\"tool_calls\":[{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"Get-PhysicalDisk | ft\"}}]}\n");
+                System.Threading.Thread.Sleep(1200);
+                File.AppendAllText(tf, "{\"step_index\":2,\"type\":\"GENERIC\",\"exit_code\":0,\"content\":\"x\"}\n{\"step_index\":3,\"type\":\"GENERIC\",\"exit_code\":2,\"content\":\"y\"}");   // a última ainda sem quebra de linha
+                System.Threading.Thread.Sleep(1200);
+                File.AppendAllText(tf, "\n");
+                tx.Stop();
+            }
+            File.Delete(tf);
+            string all = string.Join("|", got);
+            Check("transcript: raciocínio, comando e resultados, sem repetir o passado (" + all + ")", all == "think:Vou checar o disco.|cmd:Get-PhysicalDisk | ft|ok:concluído|fail:falhou (código 2)");
+        }
+        catch (Exception ex) { Check("transcript: " + ex.Message, false); }
+
+        // Job Object: o filho que se desliga do pai também morre ao parar o motor
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"ping -n 3 127.0.0.1 >nul & start \"\" /b ping -n 61 127.0.0.1 >nul & ping -n 61 127.0.0.1 >nul\"") { CreateNoWindow = true, UseShellExecute = false };
+            using var job = ProcJob.Create();
+            using var root = System.Diagnostics.Process.Start(psi)!;
+            job!.Assign(root);
+            System.Threading.Thread.Sleep(5000);
+            int Alive() => System.Diagnostics.Process.GetProcessesByName("PING").Count(p => { try { return p.StartTime > DateTime.Now.AddSeconds(-15); } catch { return false; } });
+            int before = Alive();
+            job.Terminate();
+            System.Threading.Thread.Sleep(1500);
+            Check($"job: o filho desligado do pai existia ({before}) e morreu com o job", before > 0 && Alive() == 0);
+        }
+        catch (Exception ex) { Check("job: " + ex.Message, false); }
         foreach (var d in new[] { id, "PC_TEST0002" }) try { Directory.Delete(Paths.PcDir(d), true); } catch { }
         log.AppendLine(fails == 0 ? "\nTODOS OS TESTES PASSARAM" : $"\n{fails} TESTE(S) FALHARAM");
         File.WriteAllText(Path.Combine(Paths.Dados, "selftest.txt"), log.ToString());

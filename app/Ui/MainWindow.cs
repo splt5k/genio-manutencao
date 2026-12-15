@@ -65,7 +65,7 @@ public sealed partial class MainWindow : Window
         layers.Children.Add(_overlay);
         Content = layers;
 
-        Opened += async (_, _) => await InitAsync();
+        Opened += async (_, _) => { SetupAttachments(); await InitAsync(); };
         Closing += OnClosing;
     }
 
@@ -156,11 +156,12 @@ public sealed partial class MainWindow : Window
         var pcCard = new StackPanel { Spacing = 3 };
         pcCard.Children.Add(Cap("ESTE COMPUTADOR"));
         pcCard.Children.Add(new TextBlock { Text = m.Os, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
-        pcCard.Children.Add(new TextBlock { Text = m.Cpu, Classes = { "muted" }, FontSize = 12, TextWrapping = TextWrapping.Wrap });
-        pcCard.Children.Add(new TextBlock { Text = $"{m.RamGb} RAM" + (m.Board.Length > 0 ? $" · {m.Board}" : ""), Classes = { "muted" }, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        pcCard.Children.Add(new TextBlock { Text = m.CpuLine.Length > 0 ? m.CpuLine : m.Cpu, Classes = { "muted" }, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        pcCard.Children.Add(new TextBlock { Text = m.RamLine.Length > 0 ? m.RamLine : $"{m.RamGb} RAM", Classes = { "muted" }, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        if (m.BoardLine.Length > 0) pcCard.Children.Add(new TextBlock { Text = m.BoardLine, Classes = { "muted" }, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+        foreach (var gpu in m.Gpus) pcCard.Children.Add(new TextBlock { Text = gpu, Classes = { "muted" }, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         pcCard.Children.Add(_uptime);
         stack.Children.Add(Card(pcCard));
-        stack.Children.Add(BuildQuotaCard());
 
         // Desempenho
         var perf = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto") };
@@ -304,10 +305,11 @@ public sealed partial class MainWindow : Window
         _tempsPanel.Children.Clear();
         if (!s.SensorsOpened)
         {
-            _tempsPanel.Children.Add(new TextBlock { Text = "Sensores indisponíveis neste PC.", Classes = { "muted" }, FontSize = 12 });
+            _tempsPanel.Children.Add(new TextBlock { Text = "Não consegui abrir o leitor de sensores neste PC.", Classes = { "muted" }, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            AddSensorInstallButton();
             return;
         }
-        const string driverTip = "Ler esta temperatura exige o driver de sensores PawnIO, que não está instalado. O Gênio não instala drivers no PC do cliente.";
+        const string driverTip = "Ler esta temperatura exige o driver de sensores PawnIO, que ainda não está instalado neste PC. Use o botão “Instalar leitor de sensores” logo abaixo.";
 
         var cpu = s.Temps.FirstOrDefault(t => t.Group == "CPU");
         if (cpu != null) _tempsPanel.Children.Add(TempRow("Processador", Fmt.Temp(cpu.Value), TempBrush(cpu.Value, 75, 90)));
@@ -328,6 +330,7 @@ public sealed partial class MainWindow : Window
 
         if (_tempsPanel.Children.Count == 0)
             _tempsPanel.Children.Add(new TextBlock { Text = "Nenhum sensor de temperatura legível.", Classes = { "muted" }, FontSize = 12 });
+        if (s.CpuTempUnavailable || s.BoardTempUnavailable) AddSensorInstallButton();
 
         // temperatura de cada disco, na linha do disco físico
         foreach (var d in s.Temps.Where(t => t.Group == "Disco"))

@@ -33,6 +33,12 @@ No chat: **Enter** envia e **Shift+Enter** quebra a linha.
 - **Conversa:** o chat com a IA, com as ações mostradas à medida que acontecem. Abaixo do campo de texto ficam as listas de **Modelo** e **Esforço**; trocar reinicia o motor mantendo a conversa. Cada mensagem tem **Copiar** (e **Editar** / **Lembrar** nas suas), e o botão **Exportar PDF** salva a conversa em `Dados\exportar\`.
 - **Histórico deste PC:** lista de atendimentos (#1, #2…). Cada um abre com a conversa completa e a aba **Mudanças no PC** (o que a IA relatou ter alterado e como desfazer), pode ser exportado em PDF e **reaberto** com o contexto que a IA tinha. Fechar a janela pelo X **pausa** o atendimento; ao reabrir, a conversa continua de onde parou. **Encerrar atendimento** conclui o atual e abre um novo do zero.
 - **Regras:** preferências permanentes do técnico (ex.: "instale sempre o driver oficial"). A IA propõe a regra quando você a corrige e você decide se guarda; valem para todos os PCs.
+- **O que a IA está fazendo:** dentro de cada resposta, um painel ao vivo mostra o raciocínio resumido, o comando exato que ela executa e o resultado (concluído ou código de erro). Ao fim do turno ele recolhe em "Ver o que a IA fez". O botão **Parar** encerra o motor e tudo o que ele iniciou (Job Object do Windows), inclusive processos que se desligaram do pai.
+- **Plano antes de agir:** antes de qualquer comando que altere o sistema, a IA escreve no chat uma lista numerada do que vai fazer.
+- **Anexos:** botão 📎, Ctrl+V (imagem ou arquivos) ou arrastar para a janela. Os arquivos ficam em `Dados\pcs\<PC>\anexos\` e a IA os lê pelo caminho.
+- **Cota da conta:** pílulas ao lado de Modelo e Esforço (Gemini e Claude/GPT), com a renovação ao passar o mouse.
+- **Cartão do computador:** CPU (núcleos/threads e clock base), memória (módulos, tipo, velocidade e canal), placa-mãe com versão da BIOS e placa(s) de vídeo com memória. Só aparece o que o Windows informa.
+- **Leitor de sensores:** quando CPU e placa-mãe aparecem como "indisponível", o botão **Instalar leitor de sensores** instala o driver PawnIO pelo winget (com confirmação).
 - **Conta:** mostra a conta Google e o tipo de login, os limites, permite **alterar a senha mestra**, **sair da conta** (apaga o cofre e volta ao login, para entrar com outra) e **ver o plano** no terminal do `agy`, que é o único lugar onde ele aparece.
 
 ## Modos de atendimento

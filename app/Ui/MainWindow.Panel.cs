@@ -164,3 +164,64 @@ public sealed partial class MainWindow
         });
     }
 }
+
+public sealed partial class MainWindow
+{
+    private bool _sensorInstalling;
+
+    private Button? _sensorBtn;   // instÃ¢ncia Ãºnica: o cartÃ£o Ã© reconstruÃ­do a cada amostra e um botÃ£o novo perderia o clique
+
+    private void AddSensorInstallButton()
+    {
+        if (_sensorBtn == null)
+        {
+            _sensorBtn = new Button { Classes = { "ghost" }, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+            ToolTip.SetTip(_sensorBtn, "Instala o driver PawnIO (oficial, via winget) para ler a temperatura do processador e da placa-mÃ£e.");
+            _sensorBtn.Click += (_, _) => ConfirmSensorInstall();
+        }
+        _sensorBtn.Content = _sensorInstalling ? "Instalandoâ€¦" : "Instalar leitor de sensores";
+        _sensorBtn.IsEnabled = !_sensorInstalling;
+        _tempsPanel.Children.Add(_sensorBtn);
+    }
+
+    private void ConfirmSensorInstall()
+    {
+        var card = DialogHeader("Instalar leitor de sensores?",
+            "Instala o PawnIO (namazso.PawnIO) pelo winget, o driver que o Windows precisa para o Gênio ler a temperatura do processador e da placa-mãe. É um driver assinado, sem reinício. Antivírus ou o isolamento de núcleo podem bloqueá-lo; se acontecer, o Gênio avisa. Pode ser removido depois em Aplicativos instalados.");
+        card.Spacing = 12;
+        var yes = new Button { Content = "Instalar", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var no = new Button { Content = "Cancelar", Classes = { "ghost" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+        yes.Click += (_, _) => { HideOverlay(); _ = InstallSensorDriverAsync(); };
+        no.Click += (_, _) => HideOverlay();
+        card.Children.Add(yes); card.Children.Add(no);
+        ShowOverlay(card);
+    }
+
+    private async Task InstallSensorDriverAsync()
+    {
+        if (_sensorInstalling) return;
+        _sensorInstalling = true;
+        SetStatus("Instalando o leitor de sensores (PawnIO)…", true);
+        int code = -1; string tail = "";
+        try
+        {
+            code = await Task.Run(() =>
+            {
+                var psi = new ProcessStartInfo("winget", "install --id namazso.PawnIO -e --silent --accept-package-agreements --accept-source-agreements")
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                using var p = Process.Start(psi)!;
+                string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+                if (!p.WaitForExit(180000)) { try { p.Kill(true); } catch { } return -2; }
+                tail = o.Trim().Split('\n').LastOrDefault()?.Trim() ?? "";
+                return p.ExitCode;
+            });
+        }
+        catch (Exception ex) { tail = ex.Message; }
+        _sensorInstalling = false;
+        // 0 = instalou; 0x8A150061 = já instalado
+        bool ok = code == 0 || code == unchecked((int)0x8A150061);
+        try { AppSession.Store.Log("acao", ok ? "Driver de sensores PawnIO instalado pelo técnico (winget)." : $"Falha ao instalar o PawnIO (código {code}): {tail}"); } catch { }
+        if (ok) { SetStatus("Leitor de sensores instalado. Atualizando…"); await Task.Delay(1500); _telemetry?.RestartSensors(); }
+        else SetStatus(code == -2 ? "A instalação demorou demais e foi cancelada." : $"Não consegui instalar o leitor de sensores ({tail}). Sem internet ou sem winget? Peça para a IA instalar.");
+    }
+}

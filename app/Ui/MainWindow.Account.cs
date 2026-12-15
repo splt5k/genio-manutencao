@@ -12,15 +12,15 @@ namespace Genio.Ui;
 public sealed partial class MainWindow
 {
     // ---------- cota ----------
-    private readonly StackPanel _quotaPanel = new() { Spacing = 10 };
+    private readonly StackPanel _quotaPanel = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
     private List<QuotaGroup>? _quota;
     private DispatcherTimer? _infoTimer;
     private bool _quotaBusy;
 
     private Control BuildQuotaCard()
     {
-        _quotaPanel.Children.Add(new TextBlock { Text = "Consultando a cota da conta…", Classes = { "muted" }, FontSize = 12 });
-        return Card(new StackPanel { Spacing = 8, Children = { Cap("COTA DA CONTA"), _quotaPanel } });
+        _quotaPanel.Children.Add(new TextBlock { Text = "Cota: consultando…", Classes = { "muted" }, FontSize = 12 });
+        return _quotaPanel;
     }
 
     private static string ShortGroup(string name) =>
@@ -37,7 +37,7 @@ public sealed partial class MainWindow
             var q = await AgyInfo.UsageAsync();
             if (q == null)
             {
-                if (_quota == null) { _quotaPanel.Children.Clear(); _quotaPanel.Children.Add(new TextBlock { Text = "Cota indisponível agora (sem sessão ou sem rede).", Classes = { "muted" }, FontSize = 12, TextWrapping = TextWrapping.Wrap }); }
+                if (_quota == null) { _quotaPanel.Children.Clear(); _quotaPanel.Children.Add(new TextBlock { Text = "Cota indisponível (sem sessão ou rede)", Classes = { "muted" }, FontSize = 12 }); }
                 return;
             }
             _quota = q;
@@ -47,15 +47,25 @@ public sealed partial class MainWindow
                 var weekly = g.Buckets.FirstOrDefault(b => b.Window == "weekly");
                 var fiveH = g.Buckets.FirstOrDefault(b => b.Window == "5h");
                 double pct = Math.Round((weekly?.Remaining ?? 0) * 100);
-                var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-                head.Children.Add(new TextBlock { Text = ShortGroup(g.Name), FontWeight = FontWeight.SemiBold });
-                var pctTxt = new TextBlock { Text = $"{pct:0}% na semana", Foreground = Pal.B(QuotaColor(pct)), FontSize = 12 };
-                Grid.SetColumn(pctTxt, 1); head.Children.Add(pctTxt);
-                var bar = new ProgressBar { Minimum = 0, Maximum = 100, Value = pct, Foreground = Pal.B(QuotaColor(pct)) };
                 string sub = pct <= 0 ? "Esgotada · " + AgyInfo.ResetText(weekly?.Reset) : AgyInfo.ResetText(weekly?.Reset);
-                if (fiveH != null && !fiveH.Disabled) sub += $" · 5 h: {Math.Round(fiveH.Remaining * 100):0}%";
-                var line = new TextBlock { Text = sub.Trim(' ', '·'), Classes = { "muted" }, FontSize = 11, TextWrapping = TextWrapping.Wrap };
-                _quotaPanel.Children.Add(new StackPanel { Spacing = 4, Children = { head, bar, line } });
+                if (fiveH != null && !fiveH.Disabled) sub += $" · janela de 5 h: {Math.Round(fiveH.Remaining * 100):0}%";
+                var col = Pal.B(QuotaColor(pct));
+                var pill = new Border
+                {
+                    CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4), Background = Pal.B("#151B26"), BorderBrush = Pal.B("#2A3345"), BorderThickness = new Thickness(1),
+                    Child = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal, Spacing = 6,
+                        Children =
+                        {
+                            new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = col, VerticalAlignment = VerticalAlignment.Center },
+                            new TextBlock { Text = ShortGroup(g.Name), FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                            new TextBlock { Text = $"{pct:0}%", Foreground = col, FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }
+                        }
+                    }
+                };
+                ToolTip.SetTip(pill, $"Cota da conta · {ShortGroup(g.Name)}: {pct:0}% restante na semana. {sub.Trim(' ', '·')}");
+                _quotaPanel.Children.Add(pill);
             }
         }
         catch (Exception ex) { Paths.Log("quota ui: " + ex.Message); }
@@ -93,7 +103,8 @@ public sealed partial class MainWindow
             Children =
             {
                 new TextBlock { Text = "Modelo", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, _cbModel,
-                new TextBlock { Text = "Esforço", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) }, _cbEffort
+                new TextBlock { Text = "Esforço", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) }, _cbEffort,
+                new Border { Width = 1, Height = 18, Background = Pal.B("#2A3345"), Margin = new Thickness(6, 0), VerticalAlignment = VerticalAlignment.Center }, BuildQuotaCard()
             }
         };
     }
@@ -282,7 +293,7 @@ public sealed partial class MainWindow
         AppSession.Store.Log("nota", "Saiu da conta Google; cofre apagado. Aguardando novo login.");
         _quota = null;
         _quotaPanel.Children.Clear();
-        _quotaPanel.Children.Add(new TextBlock { Text = "Entre com uma conta para ver a cota.", Classes = { "muted" }, FontSize = 12 });
+        _quotaPanel.Children.Add(new TextBlock { Text = "Sem conta", Classes = { "muted" }, FontSize = 12 });
         SetEngineState("Sem sessão", Pal.Muted);
         ShowOnboarding();
     }

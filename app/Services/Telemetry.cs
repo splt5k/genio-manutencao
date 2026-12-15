@@ -83,7 +83,17 @@ public sealed class Telemetry : IDisposable
     {
         _ = Task.Run(() => FastLoop(_cts.Token));
         _ = Task.Run(() => SlowLoop(_cts.Token));
-        _ = Task.Run(() => SensorLoop(_cts.Token));
+        RestartSensors();
+    }
+
+    private CancellationTokenSource? _sensCts;
+    /// <summary>(Re)abre o leitor de sensores; usado depois de instalar o driver PawnIO.</summary>
+    public void RestartSensors()
+    {
+        try { _sensCts?.Cancel(); } catch { }
+        _sensCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        var t = _sensCts.Token; _sensorsOpened = false; _cpuUnavailable = false; _boardUnavailable = false;
+        _ = Task.Run(() => SensorLoop(t));
     }
 
     public void Dispose() => _cts.Cancel();
