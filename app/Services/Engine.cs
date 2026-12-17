@@ -285,11 +285,13 @@ public sealed class DemoEngine : IEngine
     public Task SendAsync(string text)
     {
         Interlocked.Exchange(ref _busy, 1);
+        int gen = Volatile.Read(ref _gen);
         _ = Task.Run(async () =>
         {
             await Task.Delay(500);
             Event?.Invoke(new EngineEvent(EngineEventKind.Step, "", "run_command", "ACTIVE"));
-            await Task.Delay(900);
+            await Task.Delay(int.TryParse(Environment.GetEnvironmentVariable("GENIO_DEMO_SLOW"), out int slowMs) ? slowMs : 900);
+            if (gen != Volatile.Read(ref _gen)) return;   // cancelado enquanto "executava"
             Event?.Invoke(new EngineEvent(EngineEventKind.Step, "", "run_command", "DONE"));
             string shown = text.Contains("[FIM DO CONTEXTO]") ? text[(text.IndexOf("[FIM DO CONTEXTO]") + 17)..].Trim() : text;
             string reply = "Entendi: **" + PcStore.Trunc(shown, 60) + "**.\n\nVou checar o essencial e te aviso. Exemplo de comando:\n\n```powershell\nGet-Volume | Select DriveLetter, SizeRemaining\n```\n\nUse `sfc /scannow` só se houver sinais de corrupção.";
@@ -304,8 +306,11 @@ public sealed class DemoEngine : IEngine
         return Task.CompletedTask;
     }
 
+    private int _gen;
+
     public Task CancelAsync()
     {
+        Interlocked.Increment(ref _gen);
         Interlocked.Exchange(ref _busy, 0);
         Event?.Invoke(new EngineEvent(EngineEventKind.TurnDone, "(interrompido)"));
         return Task.CompletedTask;

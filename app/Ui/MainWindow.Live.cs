@@ -78,9 +78,10 @@ public sealed partial class MainWindow
                     Child = new TextBlock { Text = "▶ " + text, FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = Pal.B(Pal.Teal) }
                 };
                 _liveLogSteps++;
+                _runningCmd = text; RefreshQueueUi();
                 break;
-            case "ok": c = new TextBlock { Text = "   ✓ " + text, FontSize = 11.5, Foreground = Pal.B(Pal.Ok) }; break;
-            case "fail": c = new TextBlock { Text = "   ✕ " + text, FontSize = 11.5, Foreground = Pal.B(Pal.Bad) }; break;
+            case "ok": c = new TextBlock { Text = "   ✓ " + text, FontSize = 11.5, Foreground = Pal.B(Pal.Ok) }; _runningCmd = null; RefreshQueueUi(); break;
+            case "fail": c = new TextBlock { Text = "   ✕ " + text, FontSize = 11.5, Foreground = Pal.B(Pal.Bad) }; _runningCmd = null; RefreshQueueUi(); break;
             default:
                 c = new TextBlock { Text = "• " + text, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = Pal.B(kind == "edit" ? Pal.Warn : Pal.Muted) };
                 _liveLogSteps++;

@@ -70,23 +70,22 @@ public sealed partial class MainWindow
             if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift)) { e.Handled = true; _ = SendFromInputAsync(); }
             else if (e.Key == Key.V && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { _ = PasteAsync(); }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        _sendBtn.Click += async (_, _) =>
-        {
-            if (_engine?.Busy == true) { SetStatus("Interrompendo…", true); await _engine.CancelAsync(); }
-            else await SendFromInputAsync();
-        };
+        _sendBtn.Click += async (_, _) => await SendFromInputAsync();
+        _stopBtn.Click += async (_, _) => await StopNowAsync();
 
         var attachBtn = new Button { Content = "📎", Classes = { "ghost" }, VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 16 };
         ToolTip.SetTip(attachBtn, "Anexar imagem ou arquivo (também vale colar com Ctrl+V ou arrastar para a janela)");
         attachBtn.Click += async (_, _) => await PickFilesAsync();
         attachBtn.Margin = new Thickness(0, 0, 8, 0);
         var micBtn = BuildMicButton();
-        var inputRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
+        var inputRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto") };
         Grid.SetColumn(_input, 1); inputRow.Children.Add(attachBtn);
         Grid.SetColumn(micBtn, 2);
+        _stopBtn.Margin = new Thickness(10, 0, 0, 0); _stopBtn.VerticalAlignment = VerticalAlignment.Stretch; _stopBtn.VerticalContentAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_stopBtn, 3);
         _sendBtn.Margin = new Thickness(10, 0, 0, 0); _sendBtn.VerticalAlignment = VerticalAlignment.Stretch; _sendBtn.VerticalContentAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(_sendBtn, 3);
-        inputRow.Children.Add(_input); inputRow.Children.Add(micBtn); inputRow.Children.Add(_sendBtn);
+        Grid.SetColumn(_sendBtn, 4);
+        inputRow.Children.Add(_input); inputRow.Children.Add(micBtn); inputRow.Children.Add(_stopBtn); inputRow.Children.Add(_sendBtn);
 
         var bottom = new StackPanel { Spacing = 10, Margin = new Thickness(24, 6, 24, 18), Children = { _chips, _attachBar, inputRow, BuildModelBar() } };
         Grid.SetRow(bottom, 1);
@@ -208,6 +207,23 @@ public sealed partial class MainWindow
                 AddUserBubble("nunca instala driver generico, usa o oficial!"); AppSession.Store.AppendChat("user", "nunca instala driver generico, usa o oficial!"); BeginLiveBubble();
                 FinishTurn("Entendido, você tem razão. Vou buscar o driver oficial do fabricante daqui em diante.\n\n```regra\nInstale sempre o driver oficial do fabricante; nunca use o genérico do Windows sem avisar o técnico.\n```"); break;
             case "rulesdlg": await Task.Delay(7000); Rules.Add("Responda sempre em português."); ShowRulesDialog(); Paths.Log("demo: ctx=" + Prompts.Context(AppSession.Machine, _mode, null).Contains("Responda sempre em português")); break;
+            case "queue":   // GENIO_DEMO_SLOW=1; GENIO_DEMO_Q=wait|interrupt|stop
+                {
+                    string mode = Environment.GetEnvironmentVariable("GENIO_DEMO_Q") ?? "wait";
+                    await Task.Delay(2500);
+                    _input.Text = "Verifique o espaço do disco C:"; await SendFromInputAsync();
+                    await Task.Delay(1000);
+                    _input.Text = mode == "wait" ? "Depois confira também a memória" : "Na verdade, esquece o disco e veja a memória";
+                    await SendFromInputAsync();
+                    _input.Text = "E me diga o uptime"; await SendFromInputAsync();
+                    Paths.Log($"demo: fila={_queue.Count} busy={_engine?.Busy} parar={_stopBtn.IsVisible} cmd={_runningCmd}");
+                    await Task.Delay(3500);   // janela para captura
+                    if (mode == "interrupt") await InterruptAndSendAsync();
+                    else if (mode == "stop") await StopNowAsync();
+                    await Task.Delay(6000);
+                    Paths.Log($"demo: depois fila={_queue.Count} busy={_engine?.Busy} bolhas={_chatPanel.Children.Count} interrompido={_interrupted}");
+                    break;
+                }
             case "mic":
                 {
                     bool has = MicRecorder.HasDevice; string res = "sem dispositivo";
@@ -363,6 +379,11 @@ public sealed partial class MainWindow
             case EngineEventKind.TurnDone:
                 if (!string.IsNullOrEmpty(e.ConversationId) && !e.ConversationId.StartsWith("demo-")) { AppSession.Store.State.ConversationId = e.ConversationId; AppSession.Store.Save(); AppSession.Store.NoteConversation(e.ConversationId); }
                 FinishTurn(e.Text);
+                if (_queue.Count > 0)
+                {
+                    // fila segue sozinha ao fim do turno; após ■ Parar espera o técnico, a não ser que ele tenha pedido "interromper e enviar"
+                    if (e.Text != "(interrompido)" || _drainAfterCancel) { _drainAfterCancel = false; _ = DrainQueueAsync(); }
+                }
                 break;
             case EngineEventKind.Error:
                 FinishTurn(null);
@@ -400,23 +421,33 @@ public sealed partial class MainWindow
         else while (_voiceBusy) await Task.Delay(100);
         string text = _input.Text?.Trim() ?? "";
         if (text.Length == 0 && _attachments.Count == 0) return;
-        if (_engine == null || _engine.Busy) { SetStatus("Aguarde a resposta atual (ou clique em Parar)."); return; }
+        if (_engine == null) { SetStatus("A IA ainda não está pronta."); return; }
         if (text.Length == 0) text = "Analise o(s) arquivo(s) anexado(s).";
         _input.Text = "";
         var (ai, show) = TakeAttachments(text);
+        // IA trabalhando (ou já há mensagens esperando): entra na fila em vez de bloquear
+        if (_engine.Busy || _queue.Count > 0)
+        {
+            EnqueueMessage(text + ai, text + show, false);
+            if (!_engine.Busy) await DrainQueueAsync();
+            return;
+        }
         await SendUserAsync(text + ai, text + show, false);
     }
 
-    private async Task SendUserAsync(string prompt, string display, bool broad)
+    private async Task SendUserAsync(string prompt, string display, bool broad, bool showBubble = true)
     {
         if (_engine == null) { SetStatus("A IA ainda não está pronta."); return; }
         if (_engineDead) { _engineDead = false; await StartEngineAsync(); if (_engine == null) return; }
         if (_engine.Busy) { SetStatus("Aguarde a resposta atual (ou clique em Parar)."); return; }
         if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
 
-        AddUserBubble(display);
-        AppSession.Store.Log("usuario", PcStore.Trunc(display, 400));
-        AppSession.Store.AppendChat("user", display);
+        if (showBubble)   // mensagens vindas da fila já têm bolha e já foram registradas
+        {
+            AddUserBubble(display);
+            AppSession.Store.Log("usuario", PcStore.Trunc(display, 400));
+            AppSession.Store.AppendChat("user", display);
+        }
 
         _lastPrompt = prompt; _lastBroad = broad; _turnInFlight = true;
         string payload = ComposePayload(prompt, broad);
@@ -444,6 +475,12 @@ public sealed partial class MainWindow
             _contextSent = true; _resumeText = null; _modePrefix = null;
         }
         else if (_modePrefix != null) { payload.AppendLine($"[{_modePrefix}]"); _modePrefix = null; }
+        if (_interrupted)
+        {
+            payload.AppendLine("[O técnico interrompeu o seu trabalho anterior" + (_interruptCmd != null ? $" enquanto rodava: {ClipCmd(_interruptCmd)}" : "")
+                + ". Isso pode ter ficado incompleto: confira o estado atual antes de continuar e não presuma que terminou.]");
+            _interrupted = false; _interruptCmd = null;
+        }
         if (_newRules.Count > 0) { foreach (var r in _newRules) payload.AppendLine($"[NOVA REGRA DO TÉCNICO, vale daqui em diante: {r}]"); _newRules.Clear(); }
         if (broad && _mode != EngineMode.Completo) payload.AppendLine("[O técnico autorizou investigação ampla neste pedido.]");
         payload.Append(prompt);
@@ -469,9 +506,7 @@ public sealed partial class MainWindow
 
     private void SetBusyUi(bool busy)
     {
-        _sendBtn.Content = busy ? "Parar" : "Enviar";
-        _sendBtn.Classes.Set("primary", !busy);
-        _sendBtn.Classes.Set("ghost", busy);
+        _stopBtn.IsVisible = busy;   // Enviar continua ativo: o que for escrito agora entra na fila
         foreach (var c in _chips.Children.OfType<Button>()) c.IsEnabled = !busy;
         if (busy) SetEngineState("Pensando…", Pal.Gold);
         else if (!_engineDead) SetEngineState("IA pronta", Pal.Ok);
@@ -553,8 +588,9 @@ public sealed partial class MainWindow
             if (_liveActivity != null) _liveActivity.Text = _stepsDone > 0 ? $"{_stepsDone} ação(ões) executada(s)" : "Concluído";
             if (_liveSpin != null) _liveSpin.IsVisible = false;
         }
-        _sb = null; _liveContent = null; _liveActivity = null; _liveSpin = null; _turnInFlight = false;
+        _sb = null; _liveContent = null; _liveActivity = null; _liveSpin = null; _turnInFlight = false; _runningCmd = null;
         SetBusyUi(false);
+        RefreshQueueUi();
         SetStatus("Pronto.");
         ScrollEnd();
     }
