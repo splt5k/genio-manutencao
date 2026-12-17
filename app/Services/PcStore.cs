@@ -16,6 +16,8 @@ public sealed class PcState
     public string Mode { get; set; } = "rapido";
     /// <summary>Id do modelo escolhido no agy (vazio = padrão do agy).</summary>
     public string Model { get; set; } = "";
+    /// <summary>Id do modelo dos subagentes de coleta (vazio = subagentes desligados).</summary>
+    public string SubModel { get; set; } = "";
 }
 
 public sealed record TimelineEntry(DateTime Ts, string Kind, string Text);

@@ -89,24 +89,56 @@ public sealed partial class MainWindow
     private readonly List<ModelGroup> _groups = new();
     private bool _modelInit;
 
+    private readonly ComboBox _cbSub = new() { MinWidth = 150, IsEnabled = false };
+
+    private void FillSubCombo()
+    {
+        var names = new List<string> { "Desligados" };
+        names.AddRange(_groups.Select(g => g.Label));
+        _cbSub.ItemsSource = names;
+        string cur = AppSession.Store.State.SubModel;
+        int idx = cur.Length == 0 ? 0 : _groups.FindIndex(g => g.BaseId == cur || g.Efforts.Any(e => e.id == cur)) + 1;
+        _cbSub.SelectedIndex = Math.Max(idx, 0);
+        _cbSub.IsEnabled = true;
+    }
+
+    private void OnSubChanged()
+    {
+        if (_modelInit) return;
+        int i = _cbSub.SelectedIndex; string id = "";
+        if (i > 0 && i <= _groups.Count) { var g = _groups[i - 1]; id = g.Efforts.Count > 0 ? g.Efforts[0].id : g.BaseId; }   // menor esforço: coleta não precisa raciocinar muito
+        var st = AppSession.Store.State;
+        if (id == st.SubModel) return;
+        st.SubModel = id; AppSession.Store.Save();
+        AppSession.Store.Log("nota", id.Length == 0 ? "Subagentes desligados." : $"Subagentes ligados com o modelo {id}.");
+        if (_contextSent) _subNote = Prompts.SubagentNote(id.Length > 0);
+        SetStatus(id.Length == 0 ? "Subagentes desligados." : "Subagentes ligados: a IA pode delegar levantamentos de leitura em paralelo.");
+    }
+
     private Control BuildModelBar()
     {
         _cbModel.SelectionChanged += (_, _) => OnModelBaseChanged();
         _cbEffort.SelectionChanged += (_, _) => _ = ApplyModelSelectionAsync();
+        _cbSub.SelectionChanged += (_, _) => OnSubChanged();
+        ToolTip.SetTip(_cbSub, "Subagentes: a IA principal delega levantamentos de leitura (rede, disco, eventos…) a este modelo, em paralelo, enquanto você continua conversando. Só leitura; o gerente confere o resultado.");
+        Avalonia.Automation.AutomationProperties.SetName(_cbSub, "Modelo dos subagentes");
         ToolTip.SetTip(_cbModel, "Modelo de IA usado nesta conversa. Trocar reinicia o motor mantendo a conversa.");
         ToolTip.SetTip(_cbEffort, "Esforço de raciocínio: mais alto = mais lento e mais cota.");
         Avalonia.Automation.AutomationProperties.SetName(_cbModel, "Modelo de IA");
         Avalonia.Automation.AutomationProperties.SetName(_cbEffort, "Esforço de raciocínio");
-        return new StackPanel
+        var bar = new WrapPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 8,
+            Orientation = Orientation.Horizontal,
             Children =
             {
                 new TextBlock { Text = "Modelo", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, _cbModel,
-                new TextBlock { Text = "Esforço", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) }, _cbEffort,
-                new Border { Width = 1, Height = 18, Background = Pal.B("#2A3345"), Margin = new Thickness(6, 0), VerticalAlignment = VerticalAlignment.Center }, BuildQuotaCard()
+                new TextBlock { Text = "Esforço", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, _cbEffort,
+                new TextBlock { Text = "Subagentes", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, _cbSub,
+                new Border { Width = 1, Height = 18, Background = Pal.B("#2A3345"), VerticalAlignment = VerticalAlignment.Center }, BuildQuotaCard()
             }
         };
+        foreach (var c in bar.Children) c.Margin = new Thickness(0, 2, 8, 2);   // espaçamento que quebra linha em janela estreita
+        return bar;
     }
 
     private static readonly Regex LabelEffort = new(@"\s*\((Low|Medium|High|XHigh)\)\s*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -136,6 +168,7 @@ public sealed partial class MainWindow
         _cbModel.SelectedIndex = cur.Length == 0 || sel < 0 ? 0 : sel + 1;
         FillEfforts(sel < 0 ? null : _groups[sel], ce);
         _cbModel.IsEnabled = true;
+        FillSubCombo();
         _modelInit = false;
     }
 

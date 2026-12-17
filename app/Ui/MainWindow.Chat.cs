@@ -87,7 +87,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(_sendBtn, 4);
         inputRow.Children.Add(_input); inputRow.Children.Add(micBtn); inputRow.Children.Add(_stopBtn); inputRow.Children.Add(_sendBtn);
 
-        var bottom = new StackPanel { Spacing = 10, Margin = new Thickness(24, 6, 24, 18), Children = { _chips, _attachBar, inputRow, BuildModelBar() } };
+        var bottom = new StackPanel { Spacing = 10, Margin = new Thickness(24, 6, 24, 18), Children = { _subPanel, _chips, _attachBar, inputRow, BuildModelBar() } };
         Grid.SetRow(bottom, 1);
         Grid.SetRow(_chatScroll, 0);
         _chatView.Children.Add(_chatScroll); _chatView.Children.Add(bottom);
@@ -207,6 +207,21 @@ public sealed partial class MainWindow
                 AddUserBubble("nunca instala driver generico, usa o oficial!"); AppSession.Store.AppendChat("user", "nunca instala driver generico, usa o oficial!"); BeginLiveBubble();
                 FinishTurn("Entendido, você tem razão. Vou buscar o driver oficial do fabricante daqui em diante.\n\n```regra\nInstale sempre o driver oficial do fabricante; nunca use o genérico do Windows sem avisar o técnico.\n```"); break;
             case "rulesdlg": await Task.Delay(7000); Rules.Add("Responda sempre em português."); ShowRulesDialog(); Paths.Log("demo: ctx=" + Prompts.Context(AppSession.Machine, _mode, null).Contains("Responda sempre em português")); break;
+            case "sub":   // GENIO_DEMO_SLOW=ms (duração das tarefas); GENIO_DEMO_Q=stop para testar o ■ Parar
+                {
+                    AppSession.Store.State.SubModel = "demo-sub";
+                    ShowTab(true); if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
+                    AddUserBubble("Veja a rede e o disco deste PC"); BeginLiveBubble();
+                    FinishTurn("Vou delegar a rede e o disco e continuo aqui com você.\n\n```tarefa rede\nVerifique DNS, gateway e latência. Somente leitura.\n```\n\n```tarefa disco\nVerifique SMART e espaço livre dos discos. Somente leitura.\n```");
+                    await Task.Delay(1800);
+                    _input.Text = "Enquanto isso, como está a memória?"; await SendFromInputAsync();
+                    Paths.Log($"demo: subs={_subs.Count(s => !s.Done)} painel={_subPanel.IsVisible} gerenteBusy={_engine?.Busy} fila={_queue.Count}");
+                    await Task.Delay(int.TryParse(Environment.GetEnvironmentVariable("GENIO_DEMO_HOLD"), out int hold) ? hold : 0);
+                    if (Environment.GetEnvironmentVariable("GENIO_DEMO_Q") == "stop") { await StopNowAsync(); Paths.Log($"demo: após Parar subs={_subs.Count} fila={_queue.Count}"); }
+                    await Task.Delay(9000);
+                    Paths.Log($"demo: final subs={_subs.Count(s => !s.Done)} fila={_queue.Count} bolhas={_chatPanel.Children.Count}");
+                    break;
+                }
             case "queue":   // GENIO_DEMO_SLOW=1; GENIO_DEMO_Q=wait|interrupt|stop
                 {
                     string mode = Environment.GetEnvironmentVariable("GENIO_DEMO_Q") ?? "wait";
@@ -378,7 +393,7 @@ public sealed partial class MainWindow
                 break;
             case EngineEventKind.TurnDone:
                 if (!string.IsNullOrEmpty(e.ConversationId) && !e.ConversationId.StartsWith("demo-")) { AppSession.Store.State.ConversationId = e.ConversationId; AppSession.Store.Save(); AppSession.Store.NoteConversation(e.ConversationId); }
-                FinishTurn(e.Text);
+                FinishTurn(e.Text, e.Usage);
                 if (_queue.Count > 0)
                 {
                     // fila segue sozinha ao fim do turno; após ■ Parar espera o técnico, a não ser que ele tenha pedido "interromper e enviar"
@@ -424,6 +439,7 @@ public sealed partial class MainWindow
         if (_engine == null) { SetStatus("A IA ainda não está pronta."); return; }
         if (text.Length == 0) text = "Analise o(s) arquivo(s) anexado(s).";
         _input.Text = "";
+        _stopped = false;
         var (ai, show) = TakeAttachments(text);
         // IA trabalhando (ou já há mensagens esperando): entra na fila em vez de bloquear
         if (_engine.Busy || _queue.Count > 0)
@@ -441,6 +457,7 @@ public sealed partial class MainWindow
         if (_engineDead) { _engineDead = false; await StartEngineAsync(); if (_engine == null) return; }
         if (_engine.Busy) { SetStatus("Aguarde a resposta atual (ou clique em Parar)."); return; }
         if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
+        _stopped = false;
 
         if (showBubble)   // mensagens vindas da fila já têm bolha e já foram registradas
         {
@@ -471,10 +488,11 @@ public sealed partial class MainWindow
         var payload = new StringBuilder();
         if (!_contextSent)
         {
-            payload.AppendLine(Prompts.Context(AppSession.Machine, _mode, _resumeText)); _newRules.Clear();
-            _contextSent = true; _resumeText = null; _modePrefix = null;
+            payload.AppendLine(Prompts.Context(AppSession.Machine, _mode, _resumeText, SubagentsOn)); _newRules.Clear();
+            _contextSent = true; _resumeText = null; _modePrefix = null; _subNote = null;
         }
         else if (_modePrefix != null) { payload.AppendLine($"[{_modePrefix}]"); _modePrefix = null; }
+        if (_subNote != null) { payload.AppendLine(_subNote); _subNote = null; }
         if (_interrupted)
         {
             payload.AppendLine("[O técnico interrompeu o seu trabalho anterior" + (_interruptCmd != null ? $" enquanto rodava: {ClipCmd(_interruptCmd)}" : "")
@@ -567,8 +585,11 @@ public sealed partial class MainWindow
         _renderTimer.Start();
     }
 
-    private void FinishTurn(string? finalText)
+    private long _tokSession;   // tokens gastos nesta sessão do app (gerente + subagentes), como o agy informa
+
+    private void FinishTurn(string? finalText, TokenUsage? usage = null)
     {
+        if (usage != null) _tokSession += usage.Total;
         _ = RefreshQuotaAsync();
         _renderTimer?.Stop();
         StopLiveLog(true);
@@ -576,7 +597,10 @@ public sealed partial class MainWindow
         {
             string text = _sb.Length > 0 ? _sb.ToString() : (finalText ?? "");
             var suggested = ExtractRules(ref text);
-            if (text.Trim().Length > 0 && text != "(interrompido)")
+            var tasks = finalText == "(interrompido)" ? new List<(string name, string instr)>() : ExtractTasks(ref text);
+            if (tasks.Count > 0 && text.Trim().Length == 0)
+                _liveContent.Content = new TextBlock { Text = "Delegando: " + string.Join(", ", tasks.Select(t => t.name)) + "…", Classes = { "muted" } };
+            else if (text.Trim().Length > 0 && text != "(interrompido)")
             {
                 _liveContent.Content = MarkdownLite.Build(text.TrimEnd());
                 AppSession.Store.Log("ia", PcStore.Trunc(text.Trim(), 500));
@@ -587,11 +611,13 @@ public sealed partial class MainWindow
             else if (finalText == "(interrompido)") _liveContent.Content = new TextBlock { Text = "Interrompido.", Classes = { "muted" } };
             if (_liveActivity != null) _liveActivity.Text = _stepsDone > 0 ? $"{_stepsDone} ação(ões) executada(s)" : "Concluído";
             if (_liveSpin != null) _liveSpin.IsVisible = false;
+            if (usage != null) _liveCardPanel?.Children.Add(new TextBlock { Text = "⚡ " + usage.Label(), Classes = { "muted" }, FontSize = 10.5 });
+            if (tasks.Count > 0) DispatchTasks(tasks);
         }
         _sb = null; _liveContent = null; _liveActivity = null; _liveSpin = null; _turnInFlight = false; _runningCmd = null;
         SetBusyUi(false);
         RefreshQueueUi();
-        SetStatus("Pronto.");
+        SetStatus("Pronto." + (_tokSession > 0 ? $" · {TokenUsage.K(_tokSession)} tokens nesta sessão" : ""));
         ScrollEnd();
     }
 

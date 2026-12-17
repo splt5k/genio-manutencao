@@ -14,7 +14,24 @@ public sealed record EngineEvent(
     string StepType = "",
     string StepState = "",
     string? ConversationId = null,
-    bool IsQuota = false);
+    bool IsQuota = false,
+    TokenUsage? Usage = null);
+
+/// <summary>Uso de tokens de um turno, como o agy informa no evento result. "Input" é o que o agy devolve (o cache vem junto, não é subtraído).</summary>
+public sealed record TokenUsage(long Input, long Output, long Thinking, long CacheRead)
+{
+    public long Total => Input + Output + Thinking;
+    public static string K(long n) => n >= 1000 ? (n / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture).Replace('.', ',') + " mil" : n.ToString();
+    /// <summary>Ex.: "12,8 mil entrada (8,1 mil em cache) · 350 saída".</summary>
+    public string Label() => $"{K(Input)} entrada" + (CacheRead > 0 ? $" ({K(CacheRead)} em cache)" : "") + $" · {K(Output + Thinking)} saída";
+    public static TokenUsage? From(System.Text.Json.JsonElement res)
+    {
+        if (!res.TryGetProperty("usage", out var u) || u.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+        long G(string n) => u.TryGetProperty(n, out var v) && v.TryGetInt64(out var l) ? l : 0;
+        var t = new TokenUsage(G("input_tokens"), G("output_tokens"), G("thinking_tokens"), G("cache_read_tokens"));
+        return t.Total > 0 ? t : null;
+    }
+}
 
 public interface IEngine : IAsyncDisposable
 {
@@ -46,9 +63,12 @@ public sealed class AgyEngine : IEngine
     public bool IsRunning => _proc is { HasExited: false };
     public bool Busy => Volatile.Read(ref _busy) == 1;
 
-    public AgyEngine(string agyPath, string machineId, EngineMode mode, string? conversationId, string model = "")
+    private readonly bool _readOnly;
+
+    /// <param name="readOnly">Subagente de coleta: <c>--mode plan</c> (o agy executa leitura e recusa escrita; validado em teste) e não registra o MCP de novo.</param>
+    public AgyEngine(string agyPath, string machineId, EngineMode mode, string? conversationId, string model = "", bool readOnly = false)
     {
-        _agyPath = agyPath; _machineId = machineId; _mode = mode; _conversationId = conversationId; _model = model;
+        _agyPath = agyPath; _machineId = machineId; _mode = mode; _conversationId = conversationId; _model = model; _readOnly = readOnly;
     }
 
     /// <summary>Registra (ou atualiza o caminho de) o servidor MCP de diagnóstico no agy deste PC. Falha aqui nunca impede o chat.</summary>
@@ -97,6 +117,7 @@ public sealed class AgyEngine : IEngine
         // e o modo Seguro é garantido pela conversa (a IA descreve e espera o "pode" do técnico; ver Prompts.ModeNote).
         psi.ArgumentList.Add("--dangerously-skip-permissions");
         if (_model.Length > 0) { psi.ArgumentList.Add("--model"); psi.ArgumentList.Add(_model); }
+        if (_readOnly) { psi.ArgumentList.Add("--mode"); psi.ArgumentList.Add("plan"); }
         if (!string.IsNullOrEmpty(_conversationId))
         {
             psi.ArgumentList.Add("--conversation");
@@ -106,7 +127,7 @@ public sealed class AgyEngine : IEngine
         psi.Environment["USERPROFILE"] = home;
         psi.Environment["HOME"] = home;
 
-        RegisterMcp(home);
+        if (!_readOnly) RegisterMcp(home);   // vários "agy mcp add" ao mesmo tempo na mesma pasta disputariam o arquivo de configuração
 
         _proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
         _proc.Exited += (_, _) =>
@@ -222,7 +243,7 @@ public sealed class AgyEngine : IEngine
                     if (status == "SUCCESS")
                         Emit(new EngineEvent(EngineEventKind.TurnDone,
                             res.TryGetProperty("response", out var rp) ? rp.GetString() ?? "" : "",
-                            ConversationId: _conversationId));
+                            ConversationId: _conversationId, Usage: TokenUsage.From(res)));
                     else
                     {
                         string err = res.TryGetProperty("error", out var er) ? er.GetString() ?? "Erro desconhecido." : "Erro desconhecido.";

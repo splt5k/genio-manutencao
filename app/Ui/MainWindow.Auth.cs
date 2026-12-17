@@ -357,7 +357,7 @@ public sealed partial class MainWindow
             Cleanup(false); return;
         }
         e.Cancel = true;
-        if (_engine?.Busy == true) { ShowBusyCloseDialog(); return; }
+        if (_engine?.Busy == true || _subs.Any(s => !s.Done)) { ShowBusyCloseDialog(); return; }
         FinishAndClose(false);
         return;
 
@@ -369,6 +369,7 @@ public sealed partial class MainWindow
         if (_cleaned) return;
         _cleaned = true;
         try { _telemetry?.Dispose(); } catch { }
+        try { CancelAllSubs(wait: true); } catch { }
         try { _engine?.DisposeAsync().AsTask().Wait(1500); } catch { }
         // salva o token renovado pelo agy no cofre e remove a credencial deste PC (só se foi injetada por nós)
         try { SessionGuard.Release(AppSession.Machine.MachineId, AppSession.Password); } catch (Exception ex) { Paths.Log("release: " + ex.Message); }

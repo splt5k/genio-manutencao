@@ -15,8 +15,8 @@ public sealed partial class MainWindow
 {
     private sealed class Queued
     {
-        public string Prompt = "", Display = ""; public bool Broad, Hint;
-        public Control Root = null!; public TextBlock Head = null!, Warn = null!; public Button Go = null!; public StackPanel Actions = null!;
+        public string Prompt = "", Display = ""; public bool Broad, Hint, IsResult, Ok;   // IsResult: resultado de subagente (dado), não mensagem do técnico
+        public Control Root = null!; public TextBlock Head = null!, Warn = null!; public Button? Go; public StackPanel Actions = null!;
     }
 
     private readonly List<Queued> _queue = new();
@@ -31,7 +31,10 @@ public sealed partial class MainWindow
     /// <summary>Botão ■ Parar: interrompe o turno; o que estiver na fila espera o técnico mandar.</summary>
     private async Task StopNowAsync()
     {
-        if (_engine?.Busy != true) return;
+        if (_engine?.Busy != true && !_subs.Any(s => !s.Done)) return;
+        _stopped = true;          // resultados e mensagens esperam o técnico mandar de novo
+        CancelAllSubs();          // ■ Parar para tudo, inclusive os subagentes
+        if (_engine?.Busy != true) { SetStatus("Subagentes encerrados."); RefreshQueueUi(); return; }
         _interrupted = true; _interruptCmd = _runningCmd;
         SetStatus("Interrompendo…", true);
         await _engine.CancelAsync();
@@ -74,7 +77,12 @@ public sealed partial class MainWindow
         bool busy = _engine?.Busy == true;
         foreach (var q in _queue)
         {
-            q.Go.Content = busy ? "Interromper e enviar agora" : "Enviar agora";
+            if (q.IsResult)
+            {
+                q.Head.Text = busy ? "⏳ Entrego à IA assim que ela terminar o que está fazendo." : _stopped ? "⏸ Parado: entrego à IA quando você mandar algo." : "Entregando à IA…";
+                continue;
+            }
+            q.Go!.Content = busy ? "Interromper e enviar agora" : "Enviar agora";
             q.Head.Text = !busy ? "⏸ A IA está parada. Esta mensagem espera você mandar."
                 : q.Hint ? "⏳ Na fila. Parece um pedido para parar o que está rodando. Quer interromper agora?"
                 : "⏳ Na fila: envio assim que a IA terminar.";
@@ -87,6 +95,7 @@ public sealed partial class MainWindow
     private async Task InterruptAndSendAsync()
     {
         if (_engine == null || _queue.Count == 0) return;
+        _stopped = false;
         if (_engine.Busy)
         {
             _interrupted = true; _interruptCmd = _runningCmd; _drainAfterCancel = true;
@@ -104,7 +113,10 @@ public sealed partial class MainWindow
         _draining = true;
         try
         {
-            var items = _queue.ToList(); _queue.Clear();
+            var all = _queue.ToList(); _queue.Clear();
+            var results = all.Where(q => q.IsResult).ToList();
+            var items = all.Where(q => !q.IsResult).ToList();
+            foreach (var q in results) { q.Head.Text = "✓ Entregue à IA"; }
             foreach (var q in items)
             {
                 q.Actions.IsVisible = false; q.Warn.IsVisible = false; q.Head.Text = "✓ Enviada"; q.Root.Opacity = 1;
@@ -112,12 +124,20 @@ public sealed partial class MainWindow
                 AppSession.Store.AppendChat("user", q.Display);
             }
             string prompt;
-            if (items.Count == 1) prompt = items[0].Prompt;
+            if (items.Count == 0) prompt = "";
+            else if (items.Count == 1) prompt = items[0].Prompt;
             else
             {
                 var sb = new System.Text.StringBuilder("[O técnico escreveu estas mensagens enquanto você trabalhava, em ordem. Atenda a todas; se alguma desfizer ou substituir uma anterior, vale a mais recente.]\n");
                 for (int i = 0; i < items.Count; i++) sb.Append($"\n{i + 1}) {items[i].Prompt}\n");
                 prompt = sb.ToString();
+            }
+            if (results.Count > 0)
+            {
+                string data = Prompts.SubagentResults(results.Select(r => (r.Display, r.Prompt, r.Ok)));
+                prompt = items.Count == 0
+                    ? data + "\n\n[Isto veio dos subagentes que você iniciou; o técnico não escreveu nada novo. Trate os dados, diga ao técnico em poucas linhas o que importa e siga o plano. Se ainda falta algum subagente, avise que está aguardando.]"
+                    : data + "\n\n" + prompt;
             }
             await SendUserAsync(prompt, string.Join("\n\n", items.Select(i => i.Display)), items.Any(i => i.Broad), showBubble: false);
         }

@@ -136,6 +136,37 @@ public static class SelfTest
             Check("senha: texto comum não muda", R("O PC está lento e a senha foi trocada ontem.") == "O PC está lento e a senha foi trocada ontem.");
             Check("senha: Mark/Unmark devolve o original", Genio.Ui.Secrets.Unmark(Genio.Ui.Secrets.Mark("senha: a*b`c9")) == "senha: a*b`c9");
         }
+        // cartão de memória: só afirma o que está provado (regressão: 2x8 GB foi mostrado como "Single channel" por engano)
+        {
+            string Ch(string type, params (string, string)[] m) => HwSummary.Channels(m, type);
+            Check("ram: um módulo = Single channel", Ch("DDR5", ("BANK 0", "DIMM 1")) == "Single channel");
+            Check("ram: um módulo LPDDR não afirma canal", Ch("LPDDR5", ("BANK 0", "DIMM 1")) == "");
+            Check("ram: ChannelA + ChannelB = Dual", Ch("DDR4", ("BANK 0", "ChannelA-DIMM0"), ("BANK 1", "ChannelB-DIMM0")) == "Dual channel");
+            Check("ram: DIMM_A1 + DIMM_B1 = Dual", Ch("DDR4", ("", "DIMM_A1"), ("", "DIMM_B1")) == "Dual channel");
+            Check("ram: Controller0-ChannelA + Controller1-ChannelA = Dual (controladores diferentes)", Ch("DDR5", ("", "Controller0-ChannelA-DIMM0"), ("", "Controller1-ChannelA-DIMM0")) == "Dual channel");
+            Check("ram: dois módulos no mesmo rótulo NÃO afirma Single", Ch("DDR4", ("", "ChannelA-DIMM0"), ("", "ChannelA-DIMM1")) == "");
+            Check("ram: rótulos ilegíveis não afirmam nada", Ch("DDR4", ("BANK 0", "DIMM 1"), ("BANK 1", "DIMM 3")) == "");
+            Check("ram: 2x8 mostra o total", HwSummary.SizeText(new[] { 8.0, 8.0 }) == "2x8 GB (16 GB)");
+            Check("ram: 8 + 4 mostra o total", HwSummary.SizeText(new[] { 8.0, 4.0 }) == "8 + 4 GB (12 GB)");
+            Check("ram: um módulo sem total repetido", HwSummary.SizeText(new[] { 16.0 }) == "16 GB");
+        }
+        // uso de tokens informado pelo agy
+        {
+            using var d = System.Text.Json.JsonDocument.Parse("{\"status\":\"SUCCESS\",\"usage\":{\"input_tokens\":12845,\"output_tokens\":353,\"thinking_tokens\":262,\"cache_read_tokens\":8117,\"total_tokens\":13198}}");
+            var u = TokenUsage.From(d.RootElement);
+            Check("tokens: lê o usage do result", u != null && u.Input == 12845 && u.CacheRead == 8117 && u.Total == 13460);
+            Check("tokens: rótulo legível", u?.Label() == "12,8 mil entrada (8,1 mil em cache) · 615 saída");
+            using var e = System.Text.Json.JsonDocument.Parse("{\"status\":\"SUCCESS\"}");
+            Check("tokens: sem usage não quebra", TokenUsage.From(e.RootElement) == null);
+        }
+        // subagentes: blocos ```tarefa
+        {
+            string t = "Delego.\n\n```tarefa rede\nVerifique DNS e gateway.\n```\n\n```tarefa disco\nVerifique o SMART.\n```\n\n```tarefa memoria\nainda escrevendo";
+            var tasks = Genio.Ui.MainWindow.ExtractTasks(ref t);
+            Check("tarefa: extrai só os blocos fechados", tasks.Count == 2 && tasks[0].name == "rede" && tasks[1].name == "disco");
+            Check("tarefa: blocos saem do texto exibido (inclusive o incompleto)", t == "Delego.");
+            string u = "Sem delegar."; Check("tarefa: texto sem bloco não muda", Genio.Ui.MainWindow.ExtractTasks(ref u).Count == 0 && u == "Sem delegar.");
+        }
         foreach (var d in new[] { id, "PC_TEST0002" }) try { Directory.Delete(Paths.PcDir(d), true); } catch { }
         log.AppendLine(fails == 0 ? "\nTODOS OS TESTES PASSARAM" : $"\n{fails} TESTE(S) FALHARAM");
         File.WriteAllText(Path.Combine(Paths.Dados, "selftest.txt"), log.ToString());

@@ -203,6 +203,7 @@ public sealed partial class MainWindow
 
     private void ResetChatView()
     {
+        CancelAllSubs(); _queue.Clear(); _stopped = false;
         _chatPanel.Children.Clear();
         _chatPanel.Children.Add(_banner);
         _welcome = BuildWelcome();

@@ -44,8 +44,7 @@ public static class HwSummary
         if (m.Count == 0) return "";
         var sizes = m.Select(o => Convert.ToUInt64(o["Capacity"] ?? 0UL) / 1073741824.0).Where(g => g > 0).ToList();
         if (sizes.Count == 0) return "";
-        string size = sizes.Distinct().Count() == 1 ? $"{sizes.Count}x{sizes[0]:0.#} GB" : string.Join(" + ", sizes.Select(g => $"{g:0.#}")) + " GB";
-        size = size.Replace('.', ',');
+        string size = SizeText(sizes);
         string type = Convert.ToInt32(m[0]["SMBIOSMemoryType"] ?? 0) switch
         {
             20 => "DDR", 21 => "DDR2", 24 => "DDR3", 26 => "DDR4", 34 => "DDR5", 30 => "LPDDR", 31 => "LPDDR2", 32 => "LPDDR3", 33 => "LPDDR4", 35 => "LPDDR5", _ => ""
@@ -53,23 +52,38 @@ public static class HwSummary
         var speeds = m.Select(o => Convert.ToUInt32(o["ConfiguredClockSpeed"] ?? 0u) is > 0 and var c ? c : Convert.ToUInt32(o["Speed"] ?? 0u)).Where(x => x > 0).ToList();
         string s = size + (type.Length > 0 ? " " + type : "");
         if (speeds.Count > 0) s += $" ({speeds.Min()} MT/s)";
-        string ch = Channels(m);
+        string ch = Channels(m.Select(o => ($"{o["BankLabel"]}", $"{o["DeviceLocator"]}")).ToList(), type);
         if (ch.Length > 0) s += $" ({ch})";
         return s;
     }
 
-    private static string Channels(List<ManagementBaseObject> mods)
+    /// <summary>"2x8 GB (16 GB)", "8 + 4 GB (12 GB)" ou "16 GB". Sempre com o total quando há mais de um módulo.</summary>
+    public static string SizeText(IReadOnlyList<double> gb)
     {
-        if (mods.Count == 1) return "Single channel";
+        double total = gb.Sum();
+        string t = gb.Count == 1 ? $"{gb[0]:0.#} GB" : gb.Distinct().Count() == 1 ? $"{gb.Count}x{gb[0]:0.#} GB" : string.Join(" + ", gb.Select(g => $"{g:0.#}")) + " GB";
+        if (gb.Count > 1) t += $" ({total:0.#} GB)";
+        return t.Replace('.', ',');
+    }
+
+    /// <summary>
+    /// Só afirma o que está provado. O Windows não informa o modo de canais: só dá para deduzir pelo rótulo dos slots.
+    /// Dois canais DISTINTOS nos rótulos provam multicanal; rótulo igual ou ilegível NÃO prova canal único (ex.: Controller0-ChannelA e
+    /// Controller1-ChannelA são dual), então fica em branco. "Single" só com um único módulo, e nunca em LPDDR (soldada, multicanal interna).
+    /// </summary>
+    public static string Channels(IReadOnlyList<(string bank, string loc)> mods, string type = "")
+    {
+        if (mods.Count == 1) return type.StartsWith("LPDDR", StringComparison.OrdinalIgnoreCase) ? "" : "Single channel";
         var set = new HashSet<string>();
-        foreach (var o in mods)
+        foreach (var (bank, loc) in mods)
         {
-            string t = $"{o["BankLabel"]} {o["DeviceLocator"]}";
+            string t = $"{bank} {loc}";
             var r = Regex.Match(t, @"CHANNEL[\s_-]*([A-H])|CH[\s_-]?([A-H])\b|DIMM[\s_-]?([A-H])\d", RegexOptions.IgnoreCase);
             if (!r.Success) return "";
-            set.Add((r.Groups[1].Success ? r.Groups[1] : r.Groups[2].Success ? r.Groups[2] : r.Groups[3]).Value.ToUpperInvariant());
+            var c = Regex.Match(t, @"CONTROLLER[\s_-]*(\d)", RegexOptions.IgnoreCase);   // o mesmo canal em controladores diferentes são canais diferentes
+            set.Add((c.Success ? "C" + c.Groups[1].Value : "") + (r.Groups[1].Success ? r.Groups[1] : r.Groups[2].Success ? r.Groups[2] : r.Groups[3]).Value.ToUpperInvariant());
         }
-        return set.Count switch { 1 => "Single channel", 2 => "Dual channel", 3 => "Triple channel", 4 => "Quad channel", _ => "" };
+        return set.Count switch { 2 => "Dual channel", 3 => "Triple channel", 4 => "Quad channel", _ => "" };
     }
 
     /// <summary>Ex.: "B650 AORUS ELITE AX (BIOS FC4e)".</summary>

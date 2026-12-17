@@ -131,7 +131,7 @@ public sealed partial class MainWindow
         return found;
     }
 
-    private static string StripRules(string text) => RuleBlock.Replace(text, "").TrimEnd();
+    private static string StripRules(string text) => TaskBlock.Replace(RuleBlock.Replace(text, ""), "").TrimEnd();
 
     private void SaveRule(string text)
     {

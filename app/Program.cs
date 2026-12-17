@@ -10,6 +10,11 @@ static class Program
 #if DEBUG
         if (Environment.GetEnvironmentVariable("GENIO_CRED_TARGET") is { Length: > 0 } ct) Services.CredStore.Target = ct;   // só testes
         if (args.Contains("--selftest")) { Environment.ExitCode = Services.SelfTest.Run(); return; }
+        if (args.Length >= 2 && args[0] == "--ctxdump")   // só dev: grava o contexto enviado ao gerente (com subagentes ligados) para testar o prompt de verdade
+        {
+            var m = new Services.MachineInfo { Hostname = "PC-TESTE", MachineId = "PC_TESTE", Os = "Windows 11 Pro", Cpu = "CPU teste", RamGb = "16 GB", Board = "placa teste" };
+            File.WriteAllText(args[1], Ui.Prompts.Context(m, Services.EngineMode.Rapido, null, true), new System.Text.UTF8Encoding(false)); return;
+        }
 #endif
         if (args.Length >= 2 && args[0] == "--voicetest") { Environment.ExitCode = Services.VoiceCheck.Run(args[1]); return; }
         if (args.Contains("--mcp")) { Environment.ExitCode = Services.McpServer.Run(); return; }
