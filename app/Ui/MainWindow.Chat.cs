@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -76,14 +76,17 @@ public sealed partial class MainWindow
             else await SendFromInputAsync();
         };
 
-        var attachBtn = new Button { Content = "📎", Classes = { "ghost" }, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 16 };
+        var attachBtn = new Button { Content = "📎", Classes = { "ghost" }, VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 16 };
         ToolTip.SetTip(attachBtn, "Anexar imagem ou arquivo (também vale colar com Ctrl+V ou arrastar para a janela)");
         attachBtn.Click += async (_, _) => await PickFilesAsync();
-        var inputRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+        attachBtn.Margin = new Thickness(0, 0, 8, 0);
+        var micBtn = BuildMicButton();
+        var inputRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
         Grid.SetColumn(_input, 1); inputRow.Children.Add(attachBtn);
+        Grid.SetColumn(micBtn, 2);
         _sendBtn.Margin = new Thickness(10, 0, 0, 0); _sendBtn.VerticalAlignment = VerticalAlignment.Stretch; _sendBtn.VerticalContentAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(_sendBtn, 2);
-        inputRow.Children.Add(_input); inputRow.Children.Add(_sendBtn);
+        Grid.SetColumn(_sendBtn, 3);
+        inputRow.Children.Add(_input); inputRow.Children.Add(micBtn); inputRow.Children.Add(_sendBtn);
 
         var bottom = new StackPanel { Spacing = 10, Margin = new Thickness(24, 6, 24, 18), Children = { _chips, _attachBar, inputRow, BuildModelBar() } };
         Grid.SetRow(bottom, 1);
@@ -205,6 +208,49 @@ public sealed partial class MainWindow
                 AddUserBubble("nunca instala driver generico, usa o oficial!"); AppSession.Store.AppendChat("user", "nunca instala driver generico, usa o oficial!"); BeginLiveBubble();
                 FinishTurn("Entendido, você tem razão. Vou buscar o driver oficial do fabricante daqui em diante.\n\n```regra\nInstale sempre o driver oficial do fabricante; nunca use o genérico do Windows sem avisar o técnico.\n```"); break;
             case "rulesdlg": await Task.Delay(7000); Rules.Add("Responda sempre em português."); ShowRulesDialog(); Paths.Log("demo: ctx=" + Prompts.Context(AppSession.Machine, _mode, null).Contains("Responda sempre em português")); break;
+            case "mic":
+                {
+                    bool has = MicRecorder.HasDevice; string res = "sem dispositivo";
+                    if (has)
+                    {
+                        try { using var mr = new MicRecorder(); mr.Start(); await Task.Delay(2500); var sm = mr.Stop(); res = $"amostras={sm.Length} ({sm.Length / 16000.0:0.0}s) pico={Transcriber.Peak(sm):0.000}"; }
+                        catch (Exception ex) { res = "erro: " + ex.Message; }
+                    }
+                    Paths.Log($"demo: mic dispositivo={has} {res}");
+                    break;
+                }
+            case "micsend":
+                {
+                    await Task.Delay(3000);
+                    await ToggleMicAsync();
+                    await Task.Delay(9000);
+                    Paths.Log($"demo: micsend antes: gravando={_rec != null} caixa=[{_input.Text}]");
+                    await SendFromInputAsync();
+                    Paths.Log($"demo: micsend depois: gravando={_rec != null} caixa=[{_input.Text}] readonly={_input.IsReadOnly} mic={(_micBtn!.IsEnabled)}");
+                    break;
+                }
+            case "micui":
+                {
+                    await Task.Delay(3000);
+                    await ToggleMicAsync();
+                    for (int i = 0; i < 4; i++) { await Task.Delay(3500); Paths.Log($"demo: micui parcial {i}: [{_input.Text}] readonly={_input.IsReadOnly}"); }
+                    await ToggleMicAsync();
+                    Paths.Log($"demo: micui final: [{_input.Text}] readonly={_input.IsReadOnly}");
+                    break;
+                }
+            case "voice":
+                {
+                    string wav = Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? "";
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    await VoiceAssets.EnsureAsync();
+                    using var wr = new NAudio.Wave.WaveFileReader(wav);
+                    var pcm = new byte[wr.Length]; int got = wr.Read(pcm, 0, pcm.Length);
+                    var smp = MicRecorder.ToFloat(pcm[..got]);
+                    string txt = await Transcriber.RunAsync(smp);
+                    Paths.Log($"demo: voz pico={Transcriber.Peak(smp):0.00} dur={smp.Length / 16000.0:0.0}s tempo={sw.Elapsed.TotalSeconds:0.0}s texto=[{txt}]");
+                    _input.Text = txt;
+                    break;
+                }
             case "livelog":
                 await Task.Delay(6000);
                 AddUserBubble("Diagnóstico geral"); BeginLiveBubble();
@@ -349,6 +395,9 @@ public sealed partial class MainWindow
     // ================= enviar =================
     private async Task SendFromInputAsync()
     {
+        // Enviar encerra o ditado: termina de converter o que foi falado e só então envia
+        if (_rec != null) await StopAndTranscribeAsync();
+        else while (_voiceBusy) await Task.Delay(100);
         string text = _input.Text?.Trim() ?? "";
         if (text.Length == 0 && _attachments.Count == 0) return;
         if (_engine == null || _engine.Busy) { SetStatus("Aguarde a resposta atual (ou clique em Parar)."); return; }
@@ -429,6 +478,16 @@ public sealed partial class MainWindow
     }
 
     // ================= bolhas =================
+    /// <summary>Texto da mensagem do técnico, com senhas escondidas (clique para ver).</summary>
+    private static SelectableTextBlock UserText(string text)
+    {
+        var tb = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Pal.B("#FFE9B8") };
+        var inl = new Avalonia.Controls.Documents.InlineCollection();
+        Secrets.AddRun(inl, Secrets.Mark(text));
+        tb.Inlines = inl;
+        return tb;
+    }
+
     private void AddUserBubble(string text)
     {
         var b = new Border
@@ -436,7 +495,7 @@ public sealed partial class MainWindow
             Background = Pal.B("#2A2412"), BorderBrush = Pal.B("#5A4616"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(14, 14, 4, 14), Padding = new Thickness(14, 10), MaxWidth = 620,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Child = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Pal.B("#FFE9B8") }
+            Child = UserText(text)
         };
         _chatPanel.Children.Add(new StackPanel { Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right, Children = { b, BubbleActions(text, true) } }); ScrollEnd();
     }

@@ -81,7 +81,7 @@ public static class ChatExport
             bool user = m.Role == "user";
             sb.Append("<div class=\"msg ").Append(user ? "user" : "ia").Append("\"><div class=\"who\">")
               .Append(user ? "Técnico" : "Gênio").Append(" · ").Append(m.Ts.ToString("dd/MM HH:mm")).Append("</div>")
-              .Append(user ? "<div>" + E(m.Text).Replace("\n", "<br>") + "</div>" : Md(m.Text)).Append("</div>");
+              .Append(user ? "<div>" + E(Genio.Ui.Secrets.Redact(m.Text)).Replace("\n", "<br>") + "</div>" : Md(Genio.Ui.Secrets.Redact(m.Text))).Append("</div>");
         }
         sb.Append("</body></html>");
         return sb.ToString();

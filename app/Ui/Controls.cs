@@ -167,7 +167,7 @@ public static class MarkdownLite
     public static Control Build(string md)
     {
         var host = new StackPanel { Spacing = 8 };
-        var lines = md.Replace("\r\n", "\n").Split('\n');
+        var lines = Secrets.Mark(md.Replace("\r\n", "\n")).Split('\n');   // senhas viram pontos clicáveis (o texto real não muda)
         var para = new List<string>();
         var table = new List<string>();
         bool inCode = false;
@@ -276,19 +276,46 @@ public static class MarkdownLite
         var head = new Border
         {
             Background = Pal.B("#0B0F15"), CornerRadius = new CornerRadius(8, 8, 0, 0),
-            Padding = new Thickness(10, 4),
-            Child = new TextBlock { Text = lang == "mudancas" ? "Mudanças realizadas neste PC" : string.IsNullOrEmpty(lang) ? "comando" : lang, FontSize = 10, Foreground = Pal.B(lang == "mudancas" ? Pal.Teal : Pal.Muted) }
+            Padding = new Thickness(10, 2, 4, 2)
         };
+        var title = new TextBlock { Text = lang == "mudancas" ? "Mudanças realizadas neste PC" : string.IsNullOrEmpty(lang) ? "comando" : lang, FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Foreground = Pal.B(lang == "mudancas" ? Pal.Teal : Pal.Muted) };
+        // Copiar só este bloco (o "Copiar" da bolha leva a mensagem inteira)
+        var copyBtn = new Button
+        {
+            Content = "Copiar", FontSize = 11, Padding = new Thickness(8, 2), MinHeight = 0, Background = Brushes.Transparent,
+            Foreground = Pal.B(Pal.Muted), BorderThickness = new Thickness(0), Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(copyBtn, "Copiar só este comando");
+        copyBtn.Click += async (_, _) =>
+        {
+            try
+            {
+                var cb = TopLevel.GetTopLevel(copyBtn)?.Clipboard;
+                if (cb == null) return;
+                await cb.SetTextAsync(Secrets.Unmark(code));
+                copyBtn.Content = "Copiado ✓";
+                await Task.Delay(1500);
+                copyBtn.Content = "Copiar";
+            }
+            catch { copyBtn.Content = "Não copiou"; }
+        };
+        var headRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(copyBtn, 1);
+        headRow.Children.Add(title); headRow.Children.Add(copyBtn);
+        head.Child = headRow;
+        var codeText = new SelectableTextBlock
+        {
+            FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"), FontSize = 12,
+            Foreground = Pal.B("#BFE9E4"), TextWrapping = TextWrapping.Wrap
+        };
+        var codeInl = new InlineCollection(); Secrets.AddRun(codeInl, code); codeText.Inlines = codeInl;
         var body = new Border
         {
             Background = Pal.B("#0B0F15"), CornerRadius = new CornerRadius(0, 0, 8, 8),
             BorderBrush = Pal.B("#1E2636"), BorderThickness = new Thickness(0, 1, 0, 0),
             Padding = new Thickness(10, 8),
-            Child = new SelectableTextBlock
-            {
-                Text = code, FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"), FontSize = 12,
-                Foreground = Pal.B("#BFE9E4"), TextWrapping = TextWrapping.Wrap
-            }
+            Child = codeText
         };
         Grid.SetRow(body, 1);
         grid.Children.Add(head); grid.Children.Add(body);
@@ -308,17 +335,17 @@ public static class MarkdownLite
             if (text.AsSpan(i).StartsWith("**"))
             {
                 int end = text.IndexOf("**", i + 2, StringComparison.Ordinal);
-                if (end > 0) { inl.Add(new Run(text[(i + 2)..end]) { FontWeight = FontWeight.SemiBold, Foreground = Pal.B("#FFFFFF") }); i = end + 2; continue; }
+                if (end > 0) { Secrets.AddRun(inl, text[(i + 2)..end], r => { r.FontWeight = FontWeight.SemiBold; r.Foreground = Pal.B("#FFFFFF"); }); i = end + 2; continue; }
             }
             if (text[i] == '`')
             {
                 int end = text.IndexOf('`', i + 1);
                 if (end > 0)
                 {
-                    inl.Add(new Run(text[(i + 1)..end])
+                    Secrets.AddRun(inl, text[(i + 1)..end], r =>
                     {
-                        FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
-                        Foreground = Pal.B(Pal.Teal), Background = Pal.B("#10151D")
+                        r.FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace");
+                        r.Foreground = Pal.B(Pal.Teal); r.Background = Pal.B("#10151D");
                     });
                     i = end + 1; continue;
                 }
@@ -326,14 +353,14 @@ public static class MarkdownLite
             if (text[i] == '*' && i + 1 < text.Length && text[i + 1] != '*' && text[i + 1] != ' ')
             {
                 int end = text.IndexOf('*', i + 1);
-                if (end > i + 1 && text[end - 1] != ' ') { inl.Add(new Run(text[(i + 1)..end]) { FontStyle = FontStyle.Italic }); i = end + 1; continue; }
+                if (end > i + 1 && text[end - 1] != ' ') { Secrets.AddRun(inl, text[(i + 1)..end], r => r.FontStyle = FontStyle.Italic); i = end + 1; continue; }
             }
             int next = text.Length;
             int a = text.IndexOf("**", i + 1, StringComparison.Ordinal), b = text.IndexOf('`', i + 1);
             int s1 = text.IndexOf('*', i + 1); if (s1 >= 0) next = Math.Min(next, s1);
             if (a >= 0) next = Math.Min(next, a);
             if (b >= 0) next = Math.Min(next, b);
-            inl.Add(new Run(text[i..next]));
+            Secrets.AddRun(inl, text[i..next]);
             i = next;
         }
         tb.Inlines = inl;

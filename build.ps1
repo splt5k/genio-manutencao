@@ -1,4 +1,4 @@
-# Gênio da Manutenção: gera a pasta final em release\GenioManutencao
+﻿# Gênio da Manutenção: gera a pasta final em release\GenioManutencao
 # Uso:  .\build.ps1 -AgyPath C:\caminho\agy.exe   -> UM único .exe (~150 MB) com o motor (agy) embutido
 #       .\build.ps1 -Leve -AgyPath ...            -> .exe menor + Dados\motor\agy.exe ao lado
 #       .\build.ps1 -SemMotor                     -> só o .exe, sem motor (é o que o release do GitHub publica)
@@ -29,6 +29,15 @@ if ($Leve -or $SemMotor) {
     if ($LASTEXITCODE -ne 0) { Write-Host "Falha ao comprimir o motor." -ForegroundColor Red; exit 1 }
 }
 
+# Modelo de voz (Whisper small quantizado, ~181 MB): embutido no .exe para o ditado funcionar offline e portatil.
+$vozModelo = Join-Path $root "app\voz\modelo.bin"
+$vozSha = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
+if (-not (Test-Path $vozModelo) -or (Get-FileHash $vozModelo -Algorithm SHA256).Hash.ToLower() -ne $vozSha) {
+    Write-Host "Baixando o modelo de voz (181 MB, 1 vez)..." -ForegroundColor Cyan
+    New-Item -ItemType Directory (Split-Path $vozModelo) -Force | Out-Null
+    & curl.exe -L -s -o $vozModelo "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin"
+    if ((Get-FileHash $vozModelo -Algorithm SHA256).Hash.ToLower() -ne $vozSha) { Remove-Item $vozModelo -Force; Write-Host "Modelo de voz com hash diferente do esperado." -ForegroundColor Red; exit 1 }
+}
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 & dotnet publish $proj -c Release -r win-x64 --self-contained true -o $out --nologo -v minimal
 if ($LASTEXITCODE -ne 0) { Write-Host "Falha no publish." -ForegroundColor Red; exit 1 }

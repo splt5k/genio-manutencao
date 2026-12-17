@@ -124,6 +124,18 @@ public static class SelfTest
             Check($"job: o filho desligado do pai existia ({before}) e morreu com o job", before > 0 && Alive() == 0);
         }
         catch (Exception ex) { Check("job: " + ex.Message, false); }
+        // senhas escondidas na tela: o texto real nunca muda, só a exibição
+        {
+            string R(string s) => Genio.Ui.Secrets.Redact(s);
+            Check("senha: 'senha: Casa@123' escondida", R("a senha: Casa@123 ok") == "a senha: •••••• ok");
+            Check("senha: 'senha do wifi é X' escondida", R("senha do wifi é Zebra#9, certo") == "senha do wifi é ••••••, certo");
+            Check("senha: markdown **Senha:** valor", R("**Senha:** Abc12345") == "**Senha:** ••••••");
+            Check("senha: --password e /pass:", R("tool --password S3cret! /pass:Outra1") == "tool --password •••••• /pass:••••••");
+            Check("senha: usuário:senha@ em URL", R("ftp://admin:Pa55w0rd@srv/x") == "ftp://admin:••••••@srv/x");
+            Check("senha: ||manual||", R("anota ||12345|| ai") == "anota |||| ai".Replace("||||", "||••••••||") || R("anota ||12345|| ai") == "anota ||••••••|| ai");
+            Check("senha: texto comum não muda", R("O PC está lento e a senha foi trocada ontem.") == "O PC está lento e a senha foi trocada ontem.");
+            Check("senha: Mark/Unmark devolve o original", Genio.Ui.Secrets.Unmark(Genio.Ui.Secrets.Mark("senha: a*b`c9")) == "senha: a*b`c9");
+        }
         foreach (var d in new[] { id, "PC_TEST0002" }) try { Directory.Delete(Paths.PcDir(d), true); } catch { }
         log.AppendLine(fails == 0 ? "\nTODOS OS TESTES PASSARAM" : $"\n{fails} TESTE(S) FALHARAM");
         File.WriteAllText(Path.Combine(Paths.Dados, "selftest.txt"), log.ToString());

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -169,17 +169,17 @@ public sealed partial class MainWindow
 {
     private bool _sensorInstalling;
 
-    private Button? _sensorBtn;   // instÃ¢ncia Ãºnica: o cartÃ£o Ã© reconstruÃ­do a cada amostra e um botÃ£o novo perderia o clique
+    private Button? _sensorBtn;   // instância única: o cartão é reconstruído a cada amostra e um botão novo perderia o clique
 
     private void AddSensorInstallButton()
     {
         if (_sensorBtn == null)
         {
             _sensorBtn = new Button { Classes = { "ghost" }, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-            ToolTip.SetTip(_sensorBtn, "Instala o driver PawnIO (oficial, via winget) para ler a temperatura do processador e da placa-mÃ£e.");
+            ToolTip.SetTip(_sensorBtn, "Instala o driver PawnIO (oficial, via winget) para ler a temperatura do processador e da placa-mãe.");
             _sensorBtn.Click += (_, _) => ConfirmSensorInstall();
         }
-        _sensorBtn.Content = _sensorInstalling ? "Instalandoâ€¦" : "Instalar leitor de sensores";
+        _sensorBtn.Content = _sensorInstalling ? "Instalando…" : "Instalar leitor de sensores";
         _sensorBtn.IsEnabled = !_sensorInstalling;
         _tempsPanel.Children.Add(_sensorBtn);
     }

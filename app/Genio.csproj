@@ -34,9 +34,13 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.*" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.*" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <PackageReference Include="NAudio.WinMM" Version="3.3.0" />
     <PackageReference Include="System.Management" Version="10.0.2" />
     <PackageReference Include="System.Diagnostics.EventLog" Version="9.0.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="9.0.0" />
+    <PackageReference Include="Whisper.net" Version="1.9.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.1" />
   </ItemGroup>
 
   <ItemGroup>
@@ -50,5 +54,17 @@
     <EmbeddedResource Include="motor\agy.sha256" LogicalName="motor.agy.sha256" />
   </ItemGroup>
 
+
+  <!-- Voz portatil: DLLs nativas do Whisper e o modelo embutidos no .exe; extraidos para Dados\voz no 1o uso do microfone. -->
+  <PropertyGroup>
+    <WhisperRuntimeVer>1.9.1</WhisperRuntimeVer>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(NuGetPackageRoot)whisper.net.runtime/$(WhisperRuntimeVer)/build/win-x64/*.dll" LogicalName="voz.native.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)whisper.net.runtime.vulkan/$(WhisperRuntimeVer)/build/win-x64/*.dll" LogicalName="voz.native.vulkan.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('voz\modelo.bin')">
+    <EmbeddedResource Include="voz\modelo.bin" LogicalName="voz.modelo" />
+  </ItemGroup>
 </Project>
 

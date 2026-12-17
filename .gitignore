@@ -15,3 +15,4 @@ embedded_session.json
 .vs/
 *.user
 *.suo
+app/voz/

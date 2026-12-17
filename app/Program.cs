@@ -11,6 +11,7 @@ static class Program
         if (Environment.GetEnvironmentVariable("GENIO_CRED_TARGET") is { Length: > 0 } ct) Services.CredStore.Target = ct;   // só testes
         if (args.Contains("--selftest")) { Environment.ExitCode = Services.SelfTest.Run(); return; }
 #endif
+        if (args.Length >= 2 && args[0] == "--voicetest") { Environment.ExitCode = Services.VoiceCheck.Run(args[1]); return; }
         if (args.Contains("--mcp")) { Environment.ExitCode = Services.McpServer.Run(); return; }
         try
         {
