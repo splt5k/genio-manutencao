@@ -192,6 +192,7 @@ public sealed partial class MainWindow
                 await Task.Delay(9000);   // espera a 1ª varredura de saúde
                 OpenErrorsDialog();
                 break;
+            case "restart": await RestartWithSummaryAsync(); break;
             case "killconfirm": ConfirmKill(Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? ""); break;
             case "kill": await KillAsync(Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? ""); Paths.Log("demo: kill concluído"); break;
             case "md":
@@ -522,6 +523,54 @@ public sealed partial class MainWindow
         }
     }
 
+    // Conversa longa: o agy reenvia o histórico inteiro a cada turno, então a entrada por turno só cresce
+    // (medido: 43 mil de entrada para uma pergunta trivial após 4 turnos com saídas grandes; `agy conversations compact` não reduz isso).
+    // O limite é uma heurística nossa, não um valor oficial.
+    private const long LongConvInput = 100_000;
+    private bool _longOffered;
+
+    private Control LongConvCard(TokenUsage u)
+    {
+        var go = new Button { Content = "Continuar com resumo", Classes = { "primary" }, Padding = new Thickness(12, 6) };
+        var skip = new Button { Content = "Ignorar", Classes = { "ghost" }, Padding = new Thickness(12, 6) };
+        var card = new Border
+        {
+            Background = Pal.B("#1F1A0E"), BorderBrush = Pal.B(Pal.Gold), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 8), Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left
+        };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+        row.Children.Add(go); row.Children.Add(skip);
+        card.Child = new StackPanel
+        {
+            Spacing = 2,
+            Children =
+            {
+                new TextBlock { Text = "Conversa longa", FontWeight = FontWeight.SemiBold, Foreground = Pal.B(Pal.Gold) },
+                new TextBlock { Text = $"Cada resposta já reenvia {TokenUsage.K(u.Input)} tokens de histórico. Reiniciar com o resumo do atendimento reduz esse gasto; o que já foi feito continua registrado.", Classes = { "muted" }, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 },
+                row
+            }
+        };
+        skip.Click += (_, _) => card.IsVisible = false;
+        go.Click += async (_, _) =>
+        {
+            if (_engine == null || _engine.Busy || _queue.Count > 0) { SetStatus("Espere a IA terminar antes de reiniciar a conversa.", true); return; }
+            card.IsVisible = false;
+            await RestartWithSummaryAsync();
+        };
+        return card;
+    }
+
+    private async Task RestartWithSummaryAsync()
+    {
+        var store = AppSession.Store;
+        store.State.ConversationId = null; store.Save();
+        store.Log("nota", "Conversa reiniciada com o resumo do atendimento para reduzir o gasto de tokens.");
+        _contextSent = false; _longOffered = false;
+        _resumeText = store.BuildEngagementSummary(store.CurrentEngagement()?.Number ?? 0);
+        await StartEngineAsync();
+        AddNotice("Conversa reiniciada", "A IA recomeçou com o resumo do atendimento. O histórico acima continua visível e registrado.", false);
+    }
+
     private void SetBusyUi(bool busy)
     {
         _stopBtn.IsVisible = busy;   // Enviar continua ativo: o que for escrito agora entra na fila
@@ -613,6 +662,7 @@ public sealed partial class MainWindow
             if (_liveSpin != null) _liveSpin.IsVisible = false;
             if (usage != null) _liveCardPanel?.Children.Add(new TextBlock { Text = "⚡ " + usage.Label(), Classes = { "muted" }, FontSize = 10.5 });
             if (tasks.Count > 0) DispatchTasks(tasks);
+            if (usage != null && usage.Input >= LongConvInput && !_longOffered && finalText != "(interrompido)") { _longOffered = true; _liveCardPanel?.Children.Add(LongConvCard(usage)); }
         }
         _sb = null; _liveContent = null; _liveActivity = null; _liveSpin = null; _turnInFlight = false; _runningCmd = null;
         SetBusyUi(false);

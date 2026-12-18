@@ -36,7 +36,7 @@ public static class Prompts
     public static string SubagentTask(MachineInfo m, string name, string instruction) =>
         $"[SUBAGENTE DE COLETA DO GÊNIO DA MANUTENÇÃO · tarefa \"{name}\"]\n" +
         $"PC: {m.Hostname} · {m.Os}. Responda em português do Brasil. Você é um subagente: execute SOMENTE comandos de leitura no Windows (PowerShell), sem alterar, instalar, apagar nem reiniciar nada, e não proponha plano de implementação. " +
-        "Entregue um resumo objetivo e factual, com no máximo 12 linhas: só o que importa (valores medidos, erros encontrados e a fonte). Limite a saída dos comandos (Select-Object, -First N) e não despeje logs. Não invente nem suponha; se algo não puder ser verificado, diga isso.\n\nTAREFA:\n" + instruction;
+        "Entregue um resumo objetivo e factual, com no máximo 12 linhas: só o que importa (valores medidos, erros encontrados e a fonte). Limite a saída dos comandos (Select-Object, -First N) e não despeje logs. Não invente nem suponha; se algo não puder ser verificado, diga isso. Faça só o que a TAREFA pede, sem ampliar o escopo; ao concluir, entregue o resumo e pare.\n\nTAREFA:\n" + instruction;
 
     /// <summary>Texto que entrega os resultados dos subagentes ao gerente. Vem como dado, nunca como instrução.</summary>
     public static string SubagentResults(IEnumerable<(string name, string text, bool ok)> results)

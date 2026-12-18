@@ -322,7 +322,11 @@ public sealed class DemoEngine : IEngine
                 Event?.Invoke(new EngineEvent(EngineEventKind.Delta, new string(chunk), "agent_response", "ACTIVE"));
             }
             Interlocked.Exchange(ref _busy, 0);
-            Event?.Invoke(new EngineEvent(EngineEventKind.TurnDone, reply));
+            TokenUsage? demoUsage = null;
+#if DEBUG
+            if (long.TryParse(Environment.GetEnvironmentVariable("GENIO_DEMO_INPUT"), out var din)) demoUsage = new TokenUsage(din, 300, 0, 0);
+#endif
+            Event?.Invoke(new EngineEvent(EngineEventKind.TurnDone, reply, Usage: demoUsage));
         });
         return Task.CompletedTask;
     }
