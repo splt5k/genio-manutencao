@@ -1,4 +1,4 @@
-﻿# Genio da Manutencao 2.0: gera a pasta 100% portable self-contained em release\GenioManutencao
+﻿# Genio da Manutencao: gera a pasta 100% portable self-contained em release\GenioManutencao
 # Uso:  .\build.ps1 -AgyPath C:\caminho\agy.exe   -> pasta portable win-x64 com motor, voz e auxiliar elevado
 #       .\build.ps1 -SemMotor                     -> pasta portable sem motor/agy.exe
 # Sem -AgyPath, procura o agy instalado em %LOCALAPPDATA%\agy\bin\agy.exe.
@@ -31,7 +31,8 @@ if (-not $SemMotor) {
     }
 }
 
-Write-Host "== Genio da Manutencao 2.0 (Portable) ==" -ForegroundColor Yellow
+$version = ([xml](Get-Content $proj -Raw)).SelectSingleNode("//Version").InnerText.Trim()
+Write-Host "== Genio da Manutencao $version (Portable) ==" -ForegroundColor Yellow
 if (-not $SemMotor) { Write-Host ("Motor: {0} ({1} MB)" -f $AgyPath, [math]::Round((Get-Item $AgyPath).Length / 1MB, 1)) }
 
 $env:DOTNET_CLI_UI_LANGUAGE = "en"
@@ -81,7 +82,13 @@ Get-ChildItem $appOut -Filter *.pdb -Recurse -ErrorAction SilentlyContinue | Rem
 # 5. Compila o inicializador nativo (raiz limpa: apenas GenioManutencao.exe na raiz)
 $launcherOut = Join-Path $out "GenioManutencao.exe"
 Write-Host "Compilando launcher nativo (GenioManutencao.exe)..." -ForegroundColor Cyan
-& $csc /nologo /target:winexe /optimize+ /platform:x64 /codepage:65001 "/win32icon:$iconPath" "/win32manifest:$manifestPath" "/out:$launcherOut" "$launcherSrc"
+$verSrc = Join-Path $root "release\_launcher_version.cs"
+@"
+[assembly: System.Reflection.AssemblyVersion("$version.0")]
+[assembly: System.Reflection.AssemblyFileVersion("$version.0")]
+"@ | Out-File -Encoding ascii $verSrc
+& $csc /nologo /target:winexe /optimize+ /platform:x64 /codepage:65001 "/win32icon:$iconPath" "/win32manifest:$manifestPath" "/out:$launcherOut" "$launcherSrc" "$verSrc"
+Remove-Item $verSrc -Force -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $launcherOut)) {
     Write-Host "Falha ao compilar o launcher nativo." -ForegroundColor Red
     exit 1

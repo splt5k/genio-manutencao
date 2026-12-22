@@ -1,3 +1,4 @@
+﻿using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Avalonia;
@@ -305,7 +306,7 @@ public sealed partial class MainWindow
 
         var stack = new StackPanel { Spacing = 6 };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        head.Children.Add(new TextBlock { Text = "Proposta de alteração", FontWeight = FontWeight.SemiBold, FontSize = 12.5 });
+        head.Children.Add(new TextBlock { Text = "Ação sugerida", FontWeight = FontWeight.SemiBold, FontSize = 12.5 });
         head.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(5),
@@ -313,7 +314,7 @@ public sealed partial class MainWindow
             Background = Pal.B(Pal.Bg),
             BorderBrush = Pal.B(riskColor),
             BorderThickness = new Thickness(1),
-            Child = new TextBlock { Text = $"Risco: {a.Risk}", FontSize = 10.5, FontWeight = FontWeight.SemiBold, Foreground = Pal.B(riskColor) }
+            Child = new TextBlock { Text = $"Risco {(highRisk ? "alto" : a.Risk.Equals("baixo", StringComparison.OrdinalIgnoreCase) ? "baixo" : "médio")}", FontSize = 10.5, FontWeight = FontWeight.SemiBold, Foreground = Pal.B(riskColor) }
         });
         head.Children.Add(new Border
         {
@@ -322,19 +323,21 @@ public sealed partial class MainWindow
             Background = Pal.B(Pal.Bg),
             BorderBrush = Pal.B(reversible ? Pal.Teal : Pal.Warn),
             BorderThickness = new Thickness(1),
-            Child = new TextBlock { Text = reversible ? "Reversível" : "Não reversível", FontSize = 10.5, FontWeight = FontWeight.SemiBold, Foreground = Pal.B(reversible ? Pal.Teal : Pal.Warn) }
+            Child = new TextBlock { Text = reversible ? "Dá para desfazer" : "Sem desfazer", FontSize = 10.5, FontWeight = FontWeight.SemiBold, Foreground = Pal.B(reversible ? Pal.Teal : Pal.Warn) }
         });
         stack.Children.Add(head);
 
-        stack.Children.Add(InfoRow("Alvo", a.Target));
-        stack.Children.Add(InfoRow("O que muda", a.What));
+        stack.Children.Add(new TextBlock { Text = a.What, FontSize = 12.5, TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(InfoRow("Onde", a.Target));
         if (a.RequiresAdmin && !AppSession.Machine.IsAdmin)
             stack.Children.Add(InfoRow("Permissão", "Requer elevação (auxiliar GenioHelper)"));
 
         if (!string.IsNullOrWhiteSpace(a.Command))
         {
-            stack.Children.Add(new Border
+            // Comando recolhido (aberto em risco alto, para o técnico ler antes de executar).
+            var cmdBox = new Border
             {
+                IsVisible = highRisk,
                 Background = Pal.B(Pal.CodeBg),
                 BorderBrush = Pal.B(Pal.Border),
                 BorderThickness = new Thickness(1),
@@ -342,19 +345,28 @@ public sealed partial class MainWindow
                 Padding = new Thickness(8, 6),
                 Child = new SelectableTextBlock
                 {
-                    Text = a.Command,
+                    Text = FormatCommand(a.Command),
                     FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
                     FontSize = 11.5,
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = Pal.B(Pal.CodeText)
                 }
-            });
+            };
+            var toggle = SmallBtn(highRisk ? "▾ Ocultar comando" : "▸ Ver comando técnico", "Mostra o PowerShell que será executado");
+            toggle.HorizontalAlignment = HorizontalAlignment.Left;
+            toggle.Click += (_, _) =>
+            {
+                cmdBox.IsVisible = !cmdBox.IsVisible;
+                toggle.Content = cmdBox.IsVisible ? "▾ Ocultar comando" : "▸ Ver comando técnico";
+            };
+            stack.Children.Add(toggle);
+            stack.Children.Add(cmdBox);
         }
 
         var resultArea = new StackPanel { Spacing = 6, IsVisible = false };
         var applyBtn = new Button
         {
-            Content = "Aplicar",
+            Content = "Executar",
             Classes = { highRisk ? "danger" : "primary" },
             Padding = new Thickness(14, 5),
             FontSize = 12,
@@ -367,7 +379,7 @@ public sealed partial class MainWindow
         {
             applyBtn.IsEnabled = false;
             cancelBtn.IsEnabled = false;
-            applyBtn.Content = "Aplicando…";
+            applyBtn.Content = "Executando…";
             var res = await ExecuteApprovedActionAsync(a);
             btns.IsVisible = false;
             resultArea.IsVisible = true;
@@ -377,13 +389,33 @@ public sealed partial class MainWindow
         {
             btns.IsVisible = false;
             resultArea.IsVisible = true;
-            resultArea.Children.Add(new TextBlock { Text = "Alteração cancelada pelo técnico.", Classes = { "muted" }, FontSize = 11.5 });
+            resultArea.Children.Add(new TextBlock { Text = "Cancelado pelo técnico.", Classes = { "muted" }, FontSize = 11.5 });
         };
 
         stack.Children.Add(btns);
         stack.Children.Add(resultArea);
         card.Child = stack;
         return card;
+    }
+
+    /// <summary>Só para exibição: quebra o comando em linhas após ';' e '|' fora de aspas. O texto executado não muda.</summary>
+    private static string FormatCommand(string command)
+    {
+        var sb = new StringBuilder(command.Length + 64);
+        char quote = '\0';
+        for (int i = 0; i < command.Length; i++)
+        {
+            char c = command[i];
+            sb.Append(c);
+            if (quote != '\0') { if (c == quote) quote = '\0'; continue; }
+            if (c is '\'' or '"') { quote = c; continue; }
+            bool pipe = c == '|' && (i + 1 >= command.Length || command[i + 1] != '|');
+            if (c != ';' && !pipe) continue;
+            while (i + 1 < command.Length && command[i + 1] == ' ') i++;
+            sb.Append('\n');
+            if (pipe) sb.Append("  ");
+        }
+        return sb.ToString();
     }
 
     private async Task<ToolExecResult> ExecuteApprovedActionAsync(ProposedAction a)
@@ -447,7 +479,7 @@ public sealed partial class MainWindow
         {
             panel.Children.Add(new TextBlock
             {
-                Text = "Não aplicada: " + (res.Error ?? res.Output),
+                Text = "Não executado: " + (res.Error ?? res.Output),
                 Foreground = Pal.B(Pal.Bad),
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap
@@ -457,7 +489,7 @@ public sealed partial class MainWindow
 
         AppSession.Turn.MarkActionExecuted(_lastTurnEpoch, _lastTurnId);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        row.Children.Add(new TextBlock { Text = "Alteração aplicada.", Foreground = Pal.B(Pal.Ok), FontWeight = FontWeight.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = "Executado.", Foreground = Pal.B(Pal.Ok), FontWeight = FontWeight.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
 
         bool canRevert = kind is ReversibleKind.Service or ReversibleKind.StartupItem or ReversibleKind.RegistryKey or ReversibleKind.QuarantineFile
                          && !string.IsNullOrWhiteSpace(res.ActionId);
@@ -467,14 +499,14 @@ public sealed partial class MainWindow
             revBtn.Click += (_, _) => ConfirmRevertAction(res.ActionId!, a.Target, revBtn);
             row.Children.Add(revBtn);
         }
-        else
-        {
-            row.Children.Add(new TextBlock { Text = "permanece aplicado", Classes = { "muted" }, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
-        }
 
         panel.Children.Add(row);
         if (!string.IsNullOrWhiteSpace(res.Output))
-            panel.Children.Add(new TextBlock { Text = PcStore.Trunc(res.Output.Trim(), 240), Classes = { "muted", "mono" }, FontSize = 11, TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new ScrollViewer
+            {
+                MaxHeight = 260,
+                Content = new SelectableTextBlock { Text = PcStore.Trunc(res.Output.Trim(), 6000), Classes = { "muted", "mono" }, FontSize = 11, TextWrapping = TextWrapping.Wrap }
+            });
         return panel;
     }
 

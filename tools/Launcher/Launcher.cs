@@ -8,8 +8,7 @@ using System.Text;
 [assembly: AssemblyTitle("Genio da Manutencao")]
 [assembly: AssemblyProduct("Genio da Manutencao")]
 [assembly: AssemblyDescription("Inicializador portatil do Genio da Manutencao")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+// AssemblyVersion/AssemblyFileVersion são gerados pelo build.ps1 a partir do Genio.csproj.
 
 namespace Genio.Launcher
 {

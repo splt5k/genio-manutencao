@@ -65,7 +65,7 @@ public static partial class McpServer
                     {
                         ["protocolVersion"] = req["params"]?["protocolVersion"]?.GetValue<string>() ?? "2024-11-05",
                         ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
-                        ["serverInfo"] = new JsonObject { ["name"] = "genio-diagnostico", ["version"] = "2.0" },
+                        ["serverInfo"] = new JsonObject { ["name"] = "genio-diagnostico", ["version"] = AppInfo.Version },
                     },
                     "tools/list" => BuildToolsList(),
                     "tools/call" => Call(

@@ -603,7 +603,7 @@ public sealed partial class MainWindow : Window
         SetStatus("Pronto.");
         var right = new TextBlock
         {
-            Text = $"v3.0 · Dados em {Paths.Data}",
+            Text = $"v{AppInfo.Version} · Dados em {Paths.Data}",
             Classes = { "muted", "mono" },
             FontSize = 10.5,
             HorizontalAlignment = HorizontalAlignment.Right,

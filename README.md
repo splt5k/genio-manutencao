@@ -4,6 +4,11 @@ Assistente de manutenção de PCs com IA, **100% portátil** (`win-x64` self-con
 
 > Windows 10/11 x64 · C# / .NET 10 / Avalonia · Abre sem elevação (`asInvoker`) com auxiliar elevado sob demanda (`GenioHelper.exe`).
 
+## Novidades da 3.0.1
+- **Analisar com IA** volta a responder: as ferramentas de diagnóstico são liberadas no motor e comandos seguem bloqueados (a IA propõe, o técnico executa).
+- Cartão **Ação sugerida** em linguagem simples, comando recolhido e resultado completo.
+- Versão do rodapé, launcher e MCP seguem a do projeto.
+
 ## Novidades da 2.0
 - **100% portable (`./data`):** todos os dados do app e do motor ficam em `./data` (incluindo `TEMP`, `APPDATA`, `LOCALAPPDATA`, perfil e cache do motor), separados por PC. Migração única de `./Dados` validada por contagem e SHA-256 sem copiar segredos antigos. Lock de instância única (segunda instância abre em somente leitura).
 - **Credencial em memória por padrão:** opção **"Lembrar neste pendrive"** protege a sessão com senha mestra de **12+ caracteres**, **Argon2id** (32 MB, 3 iterações) e **AES-256-GCM** (sem depender de DPAPI).

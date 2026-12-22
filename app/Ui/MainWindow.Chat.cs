@@ -965,6 +965,11 @@ public sealed partial class MainWindow
             {
                 _liveContent.Content = new TextBlock { Text = "Interrompido.", Classes = { "muted" }, FontSize = 12 };
             }
+            else if (finalText != null) // null = erro, que já gera o próprio aviso
+            {
+                _liveContent.Content = new TextBlock { Text = "A IA terminou sem responder. Envie a pergunta de novo.", Classes = { "muted" }, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+                Paths.Log("turno concluído sem texto de resposta");
+            }
 
             if (_liveActivity != null)
                 _liveActivity.Text = interrupted ? "Interrompido" : _stepsDone > 0 ? $"{_stepsDone} etapa(s) concluída(s)" : "Concluído";

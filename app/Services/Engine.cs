@@ -143,6 +143,12 @@ public sealed class AgyEngine : IEngine
         };
         foreach (var a in new[] { "--input-format", "stream-json", "--output-format", "stream-json", "-p=", "--mode", "plan" })
             psi.ArgumentList.Add(a);
+        // Sem isto o modo headless nega as ferramentas de diagnóstico (ninguém pode aprovar o pedido)
+        // e o turno termina sem resposta. Libera só o nosso servidor MCP, que é somente leitura.
+        // Comandos seguem bloqueados (mutação passa pelo ExecutionGate); o deny explícito devolve o erro
+        // à IA, que continua e responde, em vez de o motor encerrar o turno vazio.
+        psi.ArgumentList.Add("--settings");
+        psi.ArgumentList.Add("""{"permissions":{"allow":["mcp(genio-diagnostico/*)"],"deny":["command(*)","unsandboxed(*)"]}}""");
         if (_model.Length > 0) { psi.ArgumentList.Add("--model"); psi.ArgumentList.Add(_model); }
         if (!string.IsNullOrEmpty(_conversationId))
         {
