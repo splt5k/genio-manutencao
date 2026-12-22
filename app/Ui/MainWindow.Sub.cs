@@ -65,6 +65,7 @@ public sealed partial class MainWindow
 
     private async Task StartSubAsync(string name, string instr)
     {
+        if (AgyAuth.Needed) { EnqueueSubResult(name, "Não iniciada: o motor de IA está sem login.", false); return; }
         if (_subs.Count(s => !s.Done) >= MaxSubs)
         {
             EnqueueSubResult(name, $"Não iniciada: já há {MaxSubs} subagentes trabalhando. Peça de novo quando algum terminar.", false);

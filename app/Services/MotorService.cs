@@ -29,12 +29,26 @@ public static class MotorService
             using (var s = asm.GetManifestResourceStream(ResSha)!)
             using (var r = new StreamReader(s)) wanted = (await r.ReadToEndAsync(ct)).Trim();
 
-            bool ok = File.Exists(TargetExe) && File.Exists(ShaFile)
+            bool ok = LooksLikeExe(TargetExe) && File.Exists(ShaFile)
                       && File.ReadAllText(ShaFile).Trim() == wanted;
             if (ok) { progress.Report(("Motor de IA pronto.", null)); return TargetExe; }
 
             progress.Report(("Preparando o motor de IA (só na primeira vez)…", 0));
-            await Task.Run(() => Extract(asm, wanted, progress, ct), ct);
+            await Task.Run(() =>
+            {
+                // O agy se atualiza sozinho: um Gênio novo nunca troca um motor por outro mais antigo.
+                string candidate = Path.Combine(Paths.Motor, "agy.new.exe");
+                try
+                {
+                    Extract(asm, candidate, progress, ct);
+                    var have = File.Exists(TargetExe) ? VersionOf(TargetExe) : null;
+                    var offered = VersionOf(candidate);
+                    if (have == null || (offered != null && offered > have)) File.Move(candidate, TargetExe, overwrite: true);
+                    File.WriteAllText(ShaFile, wanted);
+                    progress.Report(("Motor de IA pronto.", 100));
+                }
+                finally { try { if (File.Exists(candidate)) File.Delete(candidate); } catch { } }
+            }, ct);
             return TargetExe;
         }
 
@@ -50,10 +64,40 @@ public static class MotorService
         return null;
     }
 
-    private static void Extract(Assembly asm, string sha, IProgress<(string, double?)> progress, CancellationToken ct)
+    /// <summary>Programa do Windows inteiro o bastante para ser o motor (cabeçalho MZ e mais de 1 MB).</summary>
+    public static bool LooksLikeExe(string path)
+    {
+        try
+        {
+            using var f = File.OpenRead(path);
+            return f.Length > 1_000_000 && f.ReadByte() == 'M' && f.ReadByte() == 'Z';
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Versão informada por "agy --version"; null se o executável não roda (ex.: atualização incompleta).</summary>
+    private static Version? VersionOf(string exe)
+    {
+        try
+        {
+            if (!LooksLikeExe(exe)) return null;   // executar um arquivo quebrado faz o Windows abrir uma janela e travar aqui
+            var psi = new System.Diagnostics.ProcessStartInfo(exe, "--version") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            psi.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "1";   // só nesta consulta
+            string home = Path.Combine(Paths.Motor, "versao");        // nada é escrito no perfil do PC
+            Directory.CreateDirectory(home);
+            psi.Environment["USERPROFILE"] = home; psi.Environment["HOME"] = home;
+            using var p = System.Diagnostics.Process.Start(psi)!;
+            var read = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(60_000)) { try { p.Kill(true); } catch { } return null; }
+            return Version.TryParse(read.Result.Trim(), out var v) ? v : null;
+        }
+        catch { return null; }
+    }
+
+    private static void Extract(Assembly asm, string dest, IProgress<(string, double?)> progress, CancellationToken ct)
     {
         Directory.CreateDirectory(Paths.Motor);
-        string tmp = TargetExe + ".part";
+        string tmp = dest + ".part";
         try
         {
             using var src = asm.GetManifestResourceStream(ResBr)!;
@@ -77,9 +121,7 @@ public static class MotorService
             }
             dst.Flush();
             dst.Close();
-            File.Move(tmp, TargetExe, overwrite: true);
-            File.WriteAllText(ShaFile, sha);
-            progress.Report(("Motor de IA pronto.", 100));
+            File.Move(tmp, dest, overwrite: true);
         }
         finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
     }

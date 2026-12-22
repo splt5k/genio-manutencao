@@ -17,6 +17,7 @@ public static class AgyInfo
         try
         {
             if (AppSession.MotorPath == null || !File.Exists(AppSession.MotorPath)) return null;
+            if (AgyAuth.Needed) return null;   // sem sessão, cada consulta abriria o pedido de login de novo
             string id = AppSession.Machine.MachineId;
             var psi = new ProcessStartInfo(AppSession.MotorPath)
             {
@@ -29,7 +30,11 @@ public static class AgyInfo
             string home = Paths.AgyHome(id);
             psi.Environment["USERPROFILE"] = home; psi.Environment["HOME"] = home;
             using var p = Process.Start(psi)!;
-            var err = p.StandardError.ReadToEndAsync();
+            var err = Task.Run(async () =>
+            {
+                while (await p.StandardError.ReadLineAsync() is { } line)
+                    if (AgyAuth.IsPrompt(line)) { AgyAuth.Needed = true; try { p.Kill(true); } catch { } break; }
+            });
             var outTask = p.StandardOutput.ReadToEndAsync();
             using var cts = new CancellationTokenSource(timeoutMs);
             try { await p.WaitForExitAsync(cts.Token); }

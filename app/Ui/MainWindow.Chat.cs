@@ -351,6 +351,8 @@ public sealed partial class MainWindow
                 SetStatus("Motor de IA ausente.");
                 return;
             }
+            SetStatus("Conferindo o login do motor de IA…", true);
+            if (await AgyAuth.SignedInAsync(AppSession.MotorPath, AppSession.Machine.MachineId) == false) { OnAuthNeeded(); return; }
             _engine = new AgyEngine(AppSession.MotorPath, AppSession.Machine.MachineId, _mode, store.State.ConversationId, store.State.Model);
         }
         _engine.Event += OnEngineEvent;
@@ -370,6 +372,24 @@ public sealed partial class MainWindow
             AddNotice("Não consegui iniciar o motor de IA", ex.Message, true);
             SetStatus("Falha ao iniciar o motor.");
         }
+    }
+
+    private Control? _authCard, _authNotice;
+
+    /// <summary>Um único aviso de login; o próximo envio (ou o botão) confere de novo.</summary>
+    private void OnAuthNeeded()
+    {
+        _engineDead = true;
+        SetEngineState("Sem login", Pal.Bad);
+        SetStatus("O motor de IA está sem login.");
+        if (_authCard != null) _chatPanel.Children.Remove(_authCard);
+        if (_authNotice != null) _chatPanel.Children.Remove(_authNotice);
+        AddNotice("O motor de IA pediu login", "A sessão não foi aceita pelo motor (pode ter expirado ou o motor foi atualizado). Nada fica tentando em segundo plano. Se persistir, use Conta → Sair da conta e entre de novo.", true);
+        _authNotice = _chatPanel.Children[^1];
+        var retry = new Button { Content = "Tentar de novo", Classes = { "primary" }, Padding = new Thickness(12, 6), HorizontalAlignment = HorizontalAlignment.Left };
+        retry.Click += async (_, _) => { retry.IsEnabled = false; AgyAuth.Needed = false; _engineDead = false; await StartEngineAsync(); if (_engine != null && !AgyAuth.Needed) { retry.IsVisible = false; if (_authNotice != null) _authNotice.IsVisible = false; } };
+        _authCard = retry;
+        _chatPanel.Children.Add(retry); ScrollEnd();
     }
 
     private void OnEngineEvent(EngineEvent e) => Dispatcher.UIThread.Post(() =>
@@ -403,7 +423,8 @@ public sealed partial class MainWindow
                 break;
             case EngineEventKind.Error:
                 FinishTurn(null);
-                if (e.IsQuota) AddNotice("Limite de uso da conta Google atingido", FriendlyQuota(e.Text), true);
+                if (e.IsAuth) OnAuthNeeded();
+                else if (e.IsQuota) AddNotice("Limite de uso da conta Google atingido", FriendlyQuota(e.Text), true);
                 else AddNotice("A IA retornou um erro", e.Text, true);
                 _quotaHit = e.IsQuota;
                 SetEngineState(e.IsQuota ? "Sem cota" : "Erro", Pal.Warn);
@@ -454,8 +475,14 @@ public sealed partial class MainWindow
 
     private async Task SendUserAsync(string prompt, string display, bool broad, bool showBubble = true)
     {
-        if (_engine == null) { SetStatus("A IA ainda não está pronta."); return; }
-        if (_engineDead) { _engineDead = false; await StartEngineAsync(); if (_engine == null) return; }
+        if (_engine == null && !_engineDead) { if (showBubble) _input.Text = display; SetStatus("A IA ainda não está pronta."); return; }
+        if (_engineDead)
+        {
+            _engineDead = false; AgyAuth.Needed = false;
+            await StartEngineAsync();
+            if (_engine == null || _engineDead) { if (showBubble) _input.Text = display; return; }   // a mensagem volta para a caixa
+        }
+        if (_engine == null) return;
         if (_engine.Busy) { SetStatus("Aguarde a resposta atual (ou clique em Parar)."); return; }
         if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
         _stopped = false;

@@ -154,22 +154,34 @@ public sealed partial class MainWindow
             Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, IsEnabled = hasLocal, IsVisible = hasLocal
         };
         var fromFile = new Button { Content = "Importar de um arquivo (.json)…", Classes = { "ghost" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-        // Login por navegador: só quando este PC NÃO tem credencial (não sobrescreve a de ninguém).
+        // Login por navegador: sempre disponível. Se o PC já tem sessão, ela é guardada de lado e devolvida depois.
         var login = new Button
         {
-            Content = "Entrar com Google (navegador + terminal)",
-            Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center,
-            IsVisible = !hasLocal
+            Content = hasLocal ? "Entrar com outra conta Google (navegador)" : "Entrar com Google (navegador + terminal)",
+            Classes = { hasLocal ? "ghost" : "primary" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center
         };
         login.Click += async (_, _) =>
         {
             login.IsEnabled = false; fromFile.IsEnabled = false;
             login.Content = "Aguardando o login (navegador e terminal)…";
             SetStatus("Conclua o login no navegador e, se pedir, escolha o plano na janela do terminal.", true);
+            string id = AppSession.Machine.MachineId;
+            SessionGuard.Release(id, null);
+            if (!SessionGuard.Stash()) { ShowOnboarding("Não consegui guardar a sessão deste PC, então não abri o login (nada foi alterado)."); return; }
+            var preLogin = CredStore.ListTargets();
+            SessionGuard.Adopt(id, null, preLogin);   // marca antes: se cair no meio do login, a próxima abertura limpa e devolve
+            AgyAuth.Needed = true;   // sem credencial no PC agora: nada em segundo plano pode pedir outro login
             var res = await Task.Run(BrowserLogin);
+            AgyAuth.Needed = false;
+            if (_cleaned) return;    // fecharam a janela: a sessão do PC já voltou e não pode ser adotada como nossa
             SetStatus("Pronto.");
-            if (res == null) { ShowOnboarding("Não encontrei a sessão depois do login. Tente de novo; se repetir, envie o arquivo Dados\\logs do pendrive."); return; }
-            SessionGuard.Adopt(AppSession.Machine.MachineId, res.Value.target == CredStore.Target ? null : res.Value.target);   // será removida ao sair
+            if (res == null)
+            {
+                SessionGuard.Release(id, null);
+                ShowOnboarding("Não encontrei a sessão depois do login. Tente de novo; se repetir, envie o arquivo Dados\\logs do pendrive.");
+                return;
+            }
+            SessionGuard.Adopt(id, res.Value.target, preLogin, AgyInfo.Account(res.Value.json).email);   // será removida ao sair
             try { File.WriteAllText(Paths.TargetFile, res.Value.target); } catch { }   // o motor lê a sessão neste alvo
             ShowCreatePassword(res.Value.json);
         };
@@ -193,8 +205,10 @@ public sealed partial class MainWindow
             }
             catch (Exception ex) { ShowOnboarding("Arquivo inválido: " + ex.Message); }
         };
-        card.Children.Add(login); card.Children.Add(fromLocal); card.Children.Add(fromFile);
-        card.Children.Add(new TextBlock { Text = "O login abre o navegador e uma janela de terminal: conclua no navegador e, se o terminal pedir para escolher o plano, escolha e tecle Enter. Nada é instalado neste PC e a credencial é removida ao sair.", Classes = { "muted" }, FontSize = 11.5, TextWrapping = TextWrapping.Wrap });
+        if (hasLocal) { card.Children.Add(fromLocal); card.Children.Add(login); }
+        else { card.Children.Add(login); card.Children.Add(fromLocal); }
+        card.Children.Add(fromFile);
+        card.Children.Add(new TextBlock { Text = "O login abre o navegador e uma janela de terminal: conclua no navegador e, se o terminal pedir para escolher o plano, escolha e tecle Enter. A credencial do Gênio é removida ao sair." + (hasLocal ? " Para usar outra conta, a sessão deste PC é guardada e devolvida ao fechar o Gênio; enquanto ele estiver aberto, o agy deste PC usa a conta do Gênio." : ""), Classes = { "muted" }, FontSize = 11.5, TextWrapping = TextWrapping.Wrap });
         ShowOverlay(card);
     }
 
@@ -215,6 +229,7 @@ public sealed partial class MainWindow
             string home = Paths.AgyHome(AppSession.Machine.MachineId);
             psi.Environment["USERPROFILE"] = home; psi.Environment["HOME"] = home;
             using var p = System.Diagnostics.Process.Start(psi)!;
+            _loginProc = p;
             if (!p.WaitForExit(300_000)) { try { p.Kill(true); } catch { } Paths.Log("login: tempo esgotado (5 min)"); return null; }
             Paths.Log($"login: agy saiu com código {p.ExitCode}");
 
@@ -245,6 +260,15 @@ public sealed partial class MainWindow
             return null;
         }
         catch (Exception ex) { Paths.Log("login: " + ex.Message); return null; }
+        finally { _loginProc = null; }
+    }
+
+    private static volatile System.Diagnostics.Process? _loginProc;
+
+    /// <summary>Encerra um login em andamento, para ele não gravar credencial depois da limpeza.</summary>
+    private static void KillLogin()
+    {
+        try { if (_loginProc is { } p) { p.Kill(true); p.WaitForExit(3000); } } catch { }
     }
 
 
@@ -283,10 +307,27 @@ public sealed partial class MainWindow
             string id = AppSession.Machine.MachineId;
             if (SessionGuard.IsInjected(id)) SessionGuard.Release(id, password);   // sobra nossa (inclui alvo alternativo do login): troca pela versão do cofre
             string tgt = File.Exists(Paths.TargetFile) ? File.ReadAllText(Paths.TargetFile).Trim() : CredStore.Target;
-            var (exists, _) = CredStore.Read(tgt);
-            if (!exists && !SessionGuard.Inject(id, json, tgt))
+            var local = CredStore.FindSessions();   // qualquer nome, não só o salvo
+            bool hasLocal = local.Count > 0 || CredStore.Read(tgt).exists;
+            string? account = AgyInfo.Account(json).email;
+            // Mesma conta já logada no PC: usa como está, sem alterar nem apagar. Outra conta: guarda a do PC e usa a do Gênio.
+            bool usePc = local.Count > 0 && local.All(s => s.json == json || (account != null && AgyInfo.Account(s.json).email == account));
+            if (!usePc && hasLocal && !SessionGuard.Stash())
+            {
+                usePc = true;
+                AddNotice("Usando a conta deste PC", "Não consegui guardar a sessão deste computador, então não troquei de conta.", true);
+            }
+            if (!usePc && !SessionGuard.Inject(id, json, tgt))
+            {
+                SessionGuard.Release(id, password);   // devolve a sessão do PC
+                usePc = true;
                 AddNotice("Não consegui injetar a sessão", "O Windows recusou gravar no Credential Manager. Execute como Administrador.", true);
-            // Credencial que NÃO é nossa (ex.: seu PC de bancada já logado): é usada como está e nunca é alterada ou apagada.
+            }
+            if (!usePc && AppSession.MotorPath != null && !AppSession.Demo)
+            {
+                SetStatus("Conferindo a sessão com o motor de IA…", true);
+                await SessionGuard.ConfirmAsync(id, json, AppSession.MotorPath);
+            }
         }
         catch (Exception ex) { Paths.Log("inject: " + ex); }
         HideOverlay();
@@ -347,6 +388,8 @@ public sealed partial class MainWindow
         // Sem sessão (fechou na configuração/desbloqueio): não há atendimento a pausar. Sai direto e limpo.
         if (AppSession.Password == null)
         {
+            _cleaned = true;
+            KillLogin();
             try { SessionGuard.Release(AppSession.Machine.MachineId, null); } catch { }
             // só fecha o atendimento se ele nasceu agora e nunca chegou a ser usado; um atendimento retomado continua pausado
             try { if (AppSession.Store.Arrival is Arrival.NewPc or Arrival.KnownPc) { AppSession.Store.State.EngagementOpen = false; AppSession.Store.Save(); } } catch { }
@@ -371,6 +414,7 @@ public sealed partial class MainWindow
         try { _telemetry?.Dispose(); } catch { }
         try { CancelAllSubs(wait: true); } catch { }
         try { _engine?.DisposeAsync().AsTask().Wait(1500); } catch { }
+        KillLogin();
         // salva o token renovado pelo agy no cofre e remove a credencial deste PC (só se foi injetada por nós)
         try { SessionGuard.Release(AppSession.Machine.MachineId, AppSession.Password); } catch (Exception ex) { Paths.Log("release: " + ex.Message); }
         try

@@ -15,7 +15,8 @@ public sealed record EngineEvent(
     string StepState = "",
     string? ConversationId = null,
     bool IsQuota = false,
-    TokenUsage? Usage = null);
+    TokenUsage? Usage = null,
+    bool IsAuth = false);
 
 /// <summary>Uso de tokens de um turno, como o agy informa no evento result. "Input" é o que o agy devolve (o cache vem junto, não é subtraído).</summary>
 public sealed record TokenUsage(long Input, long Output, long Thinking, long CacheRead)
@@ -194,6 +195,17 @@ public sealed class AgyEngine : IEngine
     private void HandleText(string line)
     {
         Paths.Log("agy: " + line);
+        if (AgyAuth.IsPrompt(line))
+        {
+            // Mata na hora: o agy ficaria 60 s esperando um código no stdin (e a mensagem do técnico cairia ali).
+            AgyAuth.Needed = true;
+            Interlocked.Exchange(ref _stopping, 1);
+            _suppressResult = true;
+            try { _proc?.Kill(true); } catch { }
+            Interlocked.Exchange(ref _busy, 0);
+            Emit(new EngineEvent(EngineEventKind.Error, "O motor de IA pediu login.", IsAuth: true));
+            return;
+        }
         // "error: ..." / "AGY_ERROR: ..." já chegam também no evento result; aqui só registramos em log,
         // exceto a conversa inexistente (ex.: pasta do agy apagada): o app recomeça com o resumo do histórico.
         if (!string.IsNullOrEmpty(_conversationId)

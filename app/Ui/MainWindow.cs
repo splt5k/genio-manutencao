@@ -223,7 +223,7 @@ public sealed partial class MainWindow : Window
     {
         var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _statusSpin, _statusText } };
         SetStatus("Pronto.");
-        var right = new TextBlock { Text = $"v2.0 · Dados em {Paths.Dados}", Classes = { "muted", "mono" }, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 520 };
+        var right = new TextBlock { Text = $"v2.2 · Dados em {Paths.Dados}", Classes = { "muted", "mono" }, FontSize = 10.5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 520 };
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(18, 6) };
         Grid.SetColumn(right, 1);
         g.Children.Add(left); g.Children.Add(right);

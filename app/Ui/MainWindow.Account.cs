@@ -227,7 +227,7 @@ public sealed partial class MainWindow
     private void ShowAccountDialog(string? notice = null, bool ok = false)
     {
         string? json = null;
-        try { json = AppSession.Password != null ? Vault.TryOpen(AppSession.Password) : CredStore.Read().json; } catch { }
+        try { json = AppSession.Password != null ? Vault.TryOpen(AppSession.Password) : CredStore.Read().json ?? CredStore.FindSessions().FirstOrDefault().json; } catch { }
         var (email, method) = AgyInfo.Account(json);
 
         var card = DialogHeader("Conta e segurança", "A sessão fica criptografada neste pendrive.");
