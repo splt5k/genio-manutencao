@@ -16,11 +16,14 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Compilar
-        run: dotnet build app/Genio.csproj -c Release --nologo
+        run: |
+          dotnet build app/Helper/GenioHelper.csproj -c Release --nologo
+          dotnet build app/Genio.csproj -c Release --nologo
 
       - name: Autoteste
         shell: pwsh
         run: |
+          dotnet build app/Helper/GenioHelper.csproj -c Debug --nologo
           dotnet build app/Genio.csproj -c Debug --nologo
           $exe = Get-ChildItem app/bin/Debug -Recurse -Filter GenioManutencao.exe | Select-Object -First 1
           & $exe.FullName --selftest

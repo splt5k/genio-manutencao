@@ -2,16 +2,22 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Genio.Services;
 
 /// <summary>
 /// Servidor MCP (stdio, JSON por linha) embutido no próprio exe: <c>GenioManutencao.exe --mcp</c>.
 /// Ferramentas SOMENTE LEITURA de diagnóstico; cada uma devolve um resumo compacto numa chamada só,
-/// em vez de a IA disparar dezenas de comandos soltos.
+/// com limite de tokens e paginação de logs completos via <c>genio_ler_log</c>.
 /// </summary>
-public static class McpServer
+public static partial class McpServer
 {
+    private const string ReadLogToolName = "genio_ler_log";
+
+    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,100}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ValidLogIdRegex();
+
     private sealed record Tool(string Name, string Description, string Script);
 
     private static readonly Tool[] Tools =
@@ -61,16 +67,10 @@ public static class McpServer
                         ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
                         ["serverInfo"] = new JsonObject { ["name"] = "genio-diagnostico", ["version"] = "2.0" },
                     },
-                    "tools/list" => new JsonObject
-                    {
-                        ["tools"] = new JsonArray(Tools.Select(t => (JsonNode)new JsonObject
-                        {
-                            ["name"] = t.Name,
-                            ["description"] = t.Description + " (somente leitura)",
-                            ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
-                        }).ToArray()),
-                    },
-                    "tools/call" => Call(req["params"]?["name"]?.GetValue<string>() ?? ""),
+                    "tools/list" => BuildToolsList(),
+                    "tools/call" => Call(
+                        req["params"]?["name"]?.GetValue<string>() ?? "",
+                        req["params"]?["arguments"] as JsonObject),
                     "ping" => new JsonObject(),
                     _ => throw new InvalidOperationException("método não suportado: " + method),
                 };
@@ -88,10 +88,53 @@ public static class McpServer
         return 0;
     }
 
-    private static JsonNode Call(string name)
+    private static JsonObject BuildToolsList()
     {
+        var arr = new JsonArray();
+        foreach (var t in Tools)
+        {
+            arr.Add(new JsonObject
+            {
+                ["name"] = t.Name,
+                ["description"] = t.Description + " (somente leitura)",
+                ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
+            });
+        }
+
+        arr.Add(new JsonObject
+        {
+            ["name"] = ReadLogToolName,
+            ["description"] = "Lê fatia paginada de um log completo salvo por ferramentas anteriores. (somente leitura)",
+            ["inputSchema"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["logId"] = new JsonObject { ["type"] = "string" },
+                    ["offset"] = new JsonObject { ["type"] = "integer" },
+                    ["limit"] = new JsonObject { ["type"] = "integer" },
+                },
+                ["required"] = new JsonArray("logId"),
+            },
+        });
+
+        return new JsonObject { ["tools"] = arr };
+    }
+
+    private static JsonNode Call(string name, JsonObject? arguments)
+    {
+        if (string.Equals(name, ReadLogToolName, StringComparison.Ordinal))
+        {
+            var (logOk, logText) = ReadLogSlice(arguments);
+            return new JsonObject
+            {
+                ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = logText }),
+                ["isError"] = !logOk,
+            };
+        }
+
         var tool = Tools.FirstOrDefault(t => t.Name == name) ?? throw new InvalidOperationException("ferramenta desconhecida: " + name);
-        var (ok, text) = RunPs(tool.Script);
+        var (ok, text) = RunPs(tool.Script, tool.Name);
         return new JsonObject
         {
             ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
@@ -99,7 +142,54 @@ public static class McpServer
         };
     }
 
-    private static (bool ok, string text) RunPs(string script)
+    private static (bool ok, string text) ReadLogSlice(JsonObject? arguments)
+    {
+        string logId = arguments?["logId"]?.GetValue<string>()?.Trim() ?? "";
+        if (!ValidLogIdRegex().IsMatch(logId))
+            return (false, "logId inválido: use apenas letras, números, '_' ou '-' (sem caminhos).");
+
+        int offset = 0;
+        int limit = 100;
+        try { if (arguments?["offset"] != null) offset = Math.Max(0, arguments["offset"]!.GetValue<int>()); } catch { offset = 0; }
+        try { if (arguments?["limit"] != null) limit = Math.Clamp(arguments["limit"]!.GetValue<int>(), 1, 500); } catch { limit = 100; }
+
+        try
+        {
+            string logsRoot = Path.GetFullPath(Paths.Logs);
+            if (!Directory.Exists(logsRoot))
+                return (false, "diretório de logs não encontrado.");
+
+            string targetName = logId + ".log";
+            string? found = Directory.EnumerateFiles(logsRoot, targetName, SearchOption.AllDirectories).FirstOrDefault();
+            if (found == null)
+                return (false, $"log '{logId}' não encontrado.");
+
+            string fullFound = Path.GetFullPath(found);
+            string rootPrefix = logsRoot.EndsWith(Path.DirectorySeparatorChar) ? logsRoot : logsRoot + Path.DirectorySeparatorChar;
+            if (!fullFound.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                return (false, "acesso negado: caminho fora da pasta de logs.");
+
+            string[] allLines = File.ReadAllLines(fullFound, Encoding.UTF8);
+            int total = allLines.Length;
+            if (offset >= total)
+                return (true, $"(fim do log: offset {offset} >= total de {total} linhas)");
+
+            var slice = allLines.Skip(offset).Take(limit).ToList();
+            string header = $"[logId={logId} linhas {offset}..{offset + slice.Count - 1} de {total}]\n";
+            string body = PrivacySanitizer.Sanitize(string.Join("\n", slice));
+            int maxBody = Math.Max(200, ToolOutputFilter.MaxToolChars - header.Length);
+            if (body.Length > maxBody)
+                body = body[..maxBody] + "\n... [fatia cortada no limite de 1500 tokens]";
+
+            return (true, header + body);
+        }
+        catch (Exception ex)
+        {
+            return (false, "erro ao ler log: " + ex.Message);
+        }
+    }
+
+    private static (bool ok, string text) RunPs(string script, string toolName)
     {
         var psi = new ProcessStartInfo("powershell.exe")
         {
@@ -115,7 +205,9 @@ public static class McpServer
         var outTask = p.StandardOutput.ReadToEndAsync();
         if (!p.WaitForExit(60000)) { try { p.Kill(true); } catch { } return (false, "tempo esgotado (60 s)"); }
         string o = outTask.Result.Trim();
-        if (o.Length > 20000) o = o[..20000] + "\n…(cortado)";
-        return (true, o.Length > 0 ? o : "(sem resultados)");
+        if (o.Length == 0) return (true, "(sem resultados)");
+
+        var filtered = ToolOutputFilter.Filter(o, toolName);
+        return (true, PrivacySanitizer.Sanitize(filtered.FilteredText));
     }
 }

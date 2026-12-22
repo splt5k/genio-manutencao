@@ -9,8 +9,8 @@ using Genio.Services;
 namespace Genio.Ui;
 
 /// <summary>
-/// Subagentes de coleta: o gerente (modelo principal) delega levantamentos com blocos ```tarefa e continua conversando com o técnico.
-/// Cada tarefa roda num segundo agy (modelo escolhido, só leitura) e o resultado volta ao gerente pela fila de mensagens, como dado.
+/// Subagentes de coleta: o gerente delega levantamentos com blocos ```tarefa e continua conversando com o tecnico.
+/// Cada tarefa roda num segundo agy (somente leitura) e o resultado volta como dado.
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -23,7 +23,9 @@ public sealed partial class MainWindow
         public readonly System.Text.StringBuilder Out = new();
         public DateTime Started = DateTime.Now;
         public bool Done;
-        public Border Card = null!; public TextBlock Status = null!, Last = null!; public Button Cancel = null!;
+        public Border Card = null!;
+        public TextBlock Status = null!, Last = null!;
+        public Button Cancel = null!;
         public LiveTranscript? Tx;
         public readonly CancellationTokenSource Timeout = new();
     }
@@ -31,15 +33,15 @@ public sealed partial class MainWindow
     private readonly List<SubTask> _subs = new();
     private readonly StackPanel _subPanel = new() { Spacing = 6, IsVisible = false };
     private DispatcherTimer? _subTimer;
-    private bool _stopped;          // o técnico apertou ■ Parar: nada chega à IA sozinho até ele mandar algo
-    private string? _subNote;       // aviso ao gerente quando o técnico liga/desliga os subagentes no meio da conversa
+    private bool _stopped;
+    private string? _subNote;
 
     private bool SubagentsOn => AppSession.Store.State.SubModel.Length > 0;
 
     private static readonly Regex TaskBlock =
         new(@"```tarefa[ \t]+(?:nome=)?([\w\-]{1,24})[ \t]*\r?\n(.*?)(```|$)", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    /// <summary>Tira os blocos ```tarefa do texto exibido e devolve só os que chegaram completos (fechados).</summary>
+    /// <summary>Tira os blocos ```tarefa do texto exibido e devolve so os que chegaram completos (fechados).</summary>
     internal static List<(string name, string instr)> ExtractTasks(ref string text)
     {
         var found = new List<(string, string)>();
@@ -57,7 +59,7 @@ public sealed partial class MainWindow
     {
         if (!SubagentsOn)
         {
-            AddNotice("Subagentes desligados", "A IA tentou delegar " + string.Join(", ", tasks.Select(t => t.name)) + ", mas os subagentes estão desligados (campo \"Subagentes\" abaixo da conversa). Nada foi iniciado.", true);
+            AddNotice("Subagentes desligados", "A IA tentou delegar " + string.Join(", ", tasks.Select(t => t.name)) + ", mas os subagentes estão desligados (campo \"Subagentes\" abaixo da conversa).", true);
             return;
         }
         foreach (var (n, i) in tasks) _ = StartSubAsync(n, i);
@@ -68,7 +70,7 @@ public sealed partial class MainWindow
         if (AgyAuth.Needed) { EnqueueSubResult(name, "Não iniciada: o motor de IA está sem login.", false); return; }
         if (_subs.Count(s => !s.Done) >= MaxSubs)
         {
-            EnqueueSubResult(name, $"Não iniciada: já há {MaxSubs} subagentes trabalhando. Peça de novo quando algum terminar.", false);
+            EnqueueSubResult(name, $"Não iniciada: já há {MaxSubs} subagentes trabalhando.", false);
             return;
         }
         if (!AppSession.Demo && string.IsNullOrEmpty(AppSession.MotorPath)) { EnqueueSubResult(name, "Não iniciada: o motor de IA ainda não está pronto.", false); return; }
@@ -109,7 +111,6 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>Mostra no cartão o comando que o subagente está rodando (lê o transcript da conversa dele).</summary>
     private void StartSubTx(SubTask t, string conversationId)
     {
         try
@@ -153,7 +154,6 @@ public sealed partial class MainWindow
 
     private void CancelSub(SubTask t) { if (!t.Done) FinishSub(t, false, "Cancelada pelo técnico antes de terminar."); }
 
-    /// <summary>Encerra todos sem entregar nada (■ Parar, novo atendimento, fechar o app).</summary>
     private void CancelAllSubs(bool wait = false)
     {
         var pending = new List<Task>();
@@ -181,23 +181,22 @@ public sealed partial class MainWindow
 
     private void BuildSubCard(SubTask t)
     {
-        var spin = new Spinner { Width = 13, Height = 13, Thickness = 2, VerticalAlignment = VerticalAlignment.Center };
-        var name = new TextBlock { Text = "🔎 " + t.Name, FontWeight = FontWeight.SemiBold, FontSize = 12, Foreground = Pal.B(Pal.Teal), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 10, 0) };
+        var spin = new Spinner { Width = 12, Height = 12, Thickness = 2, VerticalAlignment = VerticalAlignment.Center };
+        var name = new TextBlock { Text = t.Name, FontWeight = FontWeight.SemiBold, FontSize = 12, Foreground = Pal.B(Pal.Teal), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 10, 0) };
         t.Last = new TextBlock { Text = "iniciando…", Classes = { "muted" }, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         t.Status = new TextBlock { Text = "0 s", Classes = { "muted" }, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0) };
-        t.Cancel = new Button { Content = "Cancelar", Classes = { "ghost" }, FontSize = 11, Padding = new Thickness(8, 2), MinHeight = 0 };
+        t.Cancel = new Button { Content = "Cancelar", Classes = { "subtle" }, FontSize = 11, Padding = new Thickness(8, 2), MinHeight = 0 };
         t.Cancel.Click += (_, _) => CancelSub(t);
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto") };
         Grid.SetColumn(name, 1); Grid.SetColumn(t.Last, 2); Grid.SetColumn(t.Status, 3); Grid.SetColumn(t.Cancel, 4);
         g.Children.Add(spin); g.Children.Add(name); g.Children.Add(t.Last); g.Children.Add(t.Status); g.Children.Add(t.Cancel);
         ToolTip.SetTip(t.Card = new Border
         {
-            Background = Pal.B("#10151D"), BorderBrush = Pal.B("#1F3B3A"), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 6), Child = g
-        }, "Subagente de coleta (só leitura): " + PcStore.Trunc(t.Instruction, 300));
+            Background = Pal.B(Pal.Elevated), BorderBrush = Pal.B(Pal.Teal), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5), Child = g
+        }, "Subagente de coleta (somente leitura): " + PcStore.Trunc(t.Instruction, 300));
     }
 
-    /// <summary>O resultado entra na fila: segue para a IA quando ela estiver livre (junto de mensagens suas que estejam esperando).</summary>
     private void EnqueueSubResult(string name, string text, bool ok, TokenUsage? usage = null)
     {
         var body = MarkdownLite.Build(text.Length > 2500 ? text[..2500] + "\n\n…(resultado completo segue para a IA)" : text);
@@ -207,16 +206,21 @@ public sealed partial class MainWindow
         q.Actions = new StackPanel { IsVisible = false };
         var card = new Border
         {
-            Background = Pal.B("#0E161A"), BorderBrush = Pal.B(ok ? "#1F5A54" : "#5A4616"), BorderThickness = new Thickness(1),
+            Background = Pal.B(ok ? Pal.TealSoft : Pal.WarnSoft), BorderBrush = Pal.B(ok ? Pal.Teal : Pal.Warn), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 8), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left,
             Child = new StackPanel
             {
                 Spacing = 4,
-                Children = { new TextBlock { Text = $"🔎 Subagente {name} · {(ok ? "concluído" : "não concluído")}" + (usage != null ? $"  ·  ⚡ {usage.Label()}" : ""), FontWeight = FontWeight.SemiBold, FontSize = 12, Foreground = Pal.B(ok ? Pal.Teal : Pal.Warn) }, body }
+                Children =
+                {
+                    new TextBlock { Text = $"Subagente {name} · {(ok ? "concluído" : "não concluído")}" + (usage != null ? $" · {usage.Label()}" : ""), FontWeight = FontWeight.SemiBold, FontSize = 12, Foreground = Pal.B(ok ? Pal.Teal : Pal.Warn) },
+                    body
+                }
             }
         };
         q.Root = new StackPanel { Spacing = 3, HorizontalAlignment = HorizontalAlignment.Left, Children = { card, q.Head } };
-        _chatPanel.Children.Add(q.Root); ScrollEnd();
+        _chatPanel.Children.Add(q.Root);
+        ScrollEnd();
         _queue.Add(q);
         RefreshQueueUi();
         if (!_stopped && _engine != null && !_engine.Busy) _ = DrainQueueAsync();

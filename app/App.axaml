@@ -14,6 +14,62 @@
           <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#1A1305" />
           <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#1A1305" />
           <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#1A1305" />
+
+          <SolidColorBrush x:Key="AppBg" Color="#0D1117" />
+          <SolidColorBrush x:Key="AppSurface" Color="#151A22" />
+          <SolidColorBrush x:Key="AppElevated" Color="#1B2230" />
+          <SolidColorBrush x:Key="AppTopBarBg" Color="#0F141C" />
+          <SolidColorBrush x:Key="AppBorder" Color="#232C3B" />
+          <SolidColorBrush x:Key="AppHairline" Color="#1C2432" />
+          <SolidColorBrush x:Key="AppText" Color="#E6EAF2" />
+          <SolidColorBrush x:Key="AppStrongText" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="AppMuted" Color="#8B97AB" />
+          <SolidColorBrush x:Key="AppAccent" Color="#F5B83D" />
+          <SolidColorBrush x:Key="AppAccentHover" Color="#FFC95C" />
+          <SolidColorBrush x:Key="AppAccentPressed" Color="#D9A02E" />
+          <SolidColorBrush x:Key="AppAccentText" Color="#1A1305" />
+          <SolidColorBrush x:Key="AppAccentSoft" Color="#241E10" />
+          <SolidColorBrush x:Key="AppInputBg" Color="#10151D" />
+          <SolidColorBrush x:Key="AppTrack" Color="#222B3B" />
+          <SolidColorBrush x:Key="AppDanger" Color="#EF4444" />
+          <SolidColorBrush x:Key="AppDangerHover" Color="#F87171" />
+          <SolidColorBrush x:Key="AppDangerPressed" Color="#DC2626" />
+          <SolidColorBrush x:Key="AppGhostHover" Color="#1C2433" />
+          <SolidColorBrush x:Key="AppChipBg" Color="#18202C" />
+          <SolidColorBrush x:Key="AppChipBorder" Color="#27324A" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <Color x:Key="SystemAccentColor">#B45309</Color>
+          <Color x:Key="SystemAccentColorLight1">#D97706</Color>
+          <Color x:Key="SystemAccentColorLight2">#F59E0B</Color>
+          <Color x:Key="SystemAccentColorDark1">#92400E</Color>
+          <Color x:Key="SystemAccentColorDark2">#78350F</Color>
+          <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#FEFEFE" />
+          <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#FEFEFE" />
+          <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#FEFEFE" />
+
+          <SolidColorBrush x:Key="AppBg" Color="#F3F6FA" />
+          <SolidColorBrush x:Key="AppSurface" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="AppElevated" Color="#EBF0F6" />
+          <SolidColorBrush x:Key="AppTopBarBg" Color="#FCFDFF" />
+          <SolidColorBrush x:Key="AppBorder" Color="#D6DFEB" />
+          <SolidColorBrush x:Key="AppHairline" Color="#E2E8F0" />
+          <SolidColorBrush x:Key="AppText" Color="#0F172A" />
+          <SolidColorBrush x:Key="AppStrongText" Color="#020617" />
+          <SolidColorBrush x:Key="AppMuted" Color="#475569" />
+          <SolidColorBrush x:Key="AppAccent" Color="#B45309" />
+          <SolidColorBrush x:Key="AppAccentHover" Color="#92400E" />
+          <SolidColorBrush x:Key="AppAccentPressed" Color="#78350F" />
+          <SolidColorBrush x:Key="AppAccentText" Color="#FEFEFE" />
+          <SolidColorBrush x:Key="AppAccentSoft" Color="#FEF3C7" />
+          <SolidColorBrush x:Key="AppInputBg" Color="#FAFCFF" />
+          <SolidColorBrush x:Key="AppTrack" Color="#DDE5F0" />
+          <SolidColorBrush x:Key="AppDanger" Color="#DC2626" />
+          <SolidColorBrush x:Key="AppDangerHover" Color="#B91C1C" />
+          <SolidColorBrush x:Key="AppDangerPressed" Color="#991B1B" />
+          <SolidColorBrush x:Key="AppGhostHover" Color="#EBF0F6" />
+          <SolidColorBrush x:Key="AppChipBg" Color="#F8FAFD" />
+          <SolidColorBrush x:Key="AppChipBorder" Color="#D6DFEB" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
     </ResourceDictionary>
@@ -24,106 +80,227 @@
     <Style Selector="Window">
       <Setter Property="FontFamily" Value="fonts:Inter#Inter, Segoe UI, sans-serif" />
       <Setter Property="FontSize" Value="13" />
-      <Setter Property="Foreground" Value="#E6EAF2" />
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+      <Setter Property="Background" Value="{DynamicResource AppBg}" />
     </Style>
-    <Style Selector="TextBlock"><Setter Property="Foreground" Value="#E6EAF2" /></Style>
-    <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="#8B97AB" /></Style>
-    <Style Selector="TextBlock.h1"><Setter Property="FontSize" Value="20" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
-    <Style Selector="TextBlock.h2"><Setter Property="FontSize" Value="11" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="#8B97AB" /><Setter Property="LetterSpacing" Value="1" /></Style>
-    <Style Selector="TextBlock.mono"><Setter Property="FontFamily" Value="Cascadia Mono, Consolas, monospace" /></Style>
+    <Style Selector="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+    </Style>
+    <Style Selector="SelectableTextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+    </Style>
+    <Style Selector="TextBlock.muted">
+      <Setter Property="Foreground" Value="{DynamicResource AppMuted}" />
+    </Style>
+    <Style Selector="TextBlock.h1">
+      <Setter Property="FontSize" Value="20" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.h2">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource AppMuted}" />
+      <Setter Property="LetterSpacing" Value="1" />
+    </Style>
+    <Style Selector="TextBlock.mono">
+      <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, monospace" />
+    </Style>
 
     <Style Selector="Border.card">
-      <Setter Property="Background" Value="#151A22" />
-      <Setter Property="BorderBrush" Value="#232C3B" />
+      <Setter Property="Background" Value="{DynamicResource AppSurface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorder}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="12" />
       <Setter Property="Padding" Value="14" />
     </Style>
 
-    <!-- Botão primário (dourado) -->
+    <!-- Botao primario -->
     <Style Selector="Button.primary">
-      <Setter Property="Background" Value="#F5B83D" />
-      <Setter Property="Foreground" Value="#1A1305" />
+      <Setter Property="Background" Value="{DynamicResource AppAccent}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppAccentText}" />
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="CornerRadius" Value="9" />
       <Setter Property="Padding" Value="16,9" />
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#FFC95C" /><Setter Property="Foreground" Value="#1A1305" />
+      <Setter Property="Background" Value="{DynamicResource AppAccentHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppAccentText}" />
     </Style>
     <Style Selector="Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#D9A02E" /><Setter Property="Foreground" Value="#1A1305" />
+      <Setter Property="Background" Value="{DynamicResource AppAccentPressed}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppAccentText}" />
     </Style>
     <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#3A3320" /><Setter Property="Foreground" Value="#7C7255" />
+      <Setter Property="Opacity" Value="0.45" />
     </Style>
 
-    <!-- Botão discreto -->
+    <!-- Botao vermelho (exclusivo para PARAR e acoes criticas/risco) -->
+    <Style Selector="Button.danger">
+      <Setter Property="Background" Value="{DynamicResource AppDanger}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Padding" Value="16,9" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppDangerHover}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+    <Style Selector="Button.danger:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppDangerPressed}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+
+    <!-- Botao discreto -->
     <Style Selector="Button.ghost">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="#B8C2D4" />
-      <Setter Property="BorderBrush" Value="#2A3548" />
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorder}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="9" />
-      <Setter Property="Padding" Value="12,7" />
+      <Setter Property="Padding" Value="11,6" />
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.ghost:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#1C2433" /><Setter Property="Foreground" Value="#FFFFFF" /><Setter Property="BorderBrush" Value="#3A4863" />
+      <Setter Property="Background" Value="{DynamicResource AppGhostHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppStrongText}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorder}" />
     </Style>
 
-    <!-- Chip de ação rápida -->
+    <!-- Botao sutil sem borda -->
+    <Style Selector="Button.subtle">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource AppMuted}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.subtle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppGhostHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppStrongText}" />
+    </Style>
+
+    <!-- Cartao de atalho rapido (grid 2x2 na boas-vindas) -->
+    <Style Selector="Button.shortcut">
+      <Setter Property="Background" Value="{DynamicResource AppSurface}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorder}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="14,12" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.shortcut:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppElevated}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppAccent}" />
+    </Style>
+
+    <!-- Chip de acao rapida -->
     <Style Selector="Button.chip">
-      <Setter Property="Background" Value="#18202C" />
-      <Setter Property="Foreground" Value="#C9D3E6" />
-      <Setter Property="BorderBrush" Value="#27324A" />
+      <Setter Property="Background" Value="{DynamicResource AppChipBg}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppChipBorder}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="16" />
-      <Setter Property="Padding" Value="13,6" />
+      <Setter Property="Padding" Value="12,5" />
       <Setter Property="Margin" Value="0,0,8,8" />
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#26324A" /><Setter Property="Foreground" Value="#F5B83D" /><Setter Property="BorderBrush" Value="#F5B83D" />
+      <Setter Property="Background" Value="{DynamicResource AppElevated}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppAccent}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppAccent}" />
     </Style>
-    <Style Selector="Button.chip:disabled"><Setter Property="Opacity" Value="0.45" /></Style>
+    <Style Selector="Button.chip:disabled">
+      <Setter Property="Opacity" Value="0.45" />
+    </Style>
 
     <!-- Segmentado (modos / abas) -->
     <Style Selector="ToggleButton.seg">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="#8B97AB" />
+      <Setter Property="Foreground" Value="{DynamicResource AppMuted}" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="CornerRadius" Value="8" />
-      <Setter Property="Padding" Value="14,6" />
+      <Setter Property="Padding" Value="13,6" />
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="FontWeight" Value="Medium" />
     </Style>
     <Style Selector="ToggleButton.seg:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#1C2433" /><Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="Background" Value="{DynamicResource AppGhostHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppStrongText}" />
     </Style>
     <Style Selector="ToggleButton.seg:checked /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#F5B83D" /><Setter Property="Foreground" Value="#1A1305" />
+      <Setter Property="Background" Value="{DynamicResource AppAccent}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppAccentText}" />
     </Style>
 
     <Style Selector="TextBox">
-      <Setter Property="Background" Value="#10151D" />
-      <Setter Property="BorderBrush" Value="#27324A" />
+      <Setter Property="Background" Value="{DynamicResource AppInputBg}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorder}" />
       <Setter Property="CornerRadius" Value="10" />
       <Setter Property="Padding" Value="12,10" />
     </Style>
     <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
-      <Setter Property="BorderBrush" Value="#F5B83D" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppAccent}" />
+    </Style>
+
+    <Style Selector="ComboBox">
+      <Setter Property="Background" Value="{DynamicResource AppInputBg}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorder}" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="ComboBoxItem">
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ComboBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppElevated}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppStrongText}" />
+    </Style>
+    <Style Selector="ComboBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AppAccentSoft}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppStrongText}" />
+    </Style>
+    <Style Selector="ContextMenu">
+      <Setter Property="Background" Value="{DynamicResource AppSurface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorder}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+    </Style>
+    <Style Selector="MenuItem">
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
+    </Style>
+    <Style Selector="MenuItem:pointerover /template/ Border#PART_LayoutRoot">
+      <Setter Property="Background" Value="{DynamicResource AppElevated}" />
+    </Style>
+    <Style Selector="MenuItem:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource AppStrongText}" />
+    </Style>
+    <Style Selector="ToolTip">
+      <Setter Property="Background" Value="{DynamicResource AppSurface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AppBorder}" />
+      <Setter Property="Foreground" Value="{DynamicResource AppText}" />
     </Style>
 
     <Style Selector="ProgressBar">
-      <Setter Property="MinHeight" Value="6" /><Setter Property="Height" Value="6" />
-      <Setter Property="Background" Value="#222B3B" />
+      <Setter Property="MinHeight" Value="6" />
+      <Setter Property="Height" Value="6" />
+      <Setter Property="Background" Value="{DynamicResource AppTrack}" />
       <Setter Property="CornerRadius" Value="3" />
     </Style>
-    <Style Selector="ProgressBar /template/ Border#PART_Indicator"><Setter Property="CornerRadius" Value="3" /></Style>
+    <Style Selector="ProgressBar /template/ Border#PART_Indicator">
+      <Setter Property="CornerRadius" Value="3" />
+    </Style>
 
-    <Style Selector="ScrollViewer"><Setter Property="AllowAutoHide" Value="True" /></Style>
+    <Style Selector="ScrollViewer">
+      <Setter Property="AllowAutoHide" Value="True" />
+    </Style>
   </Application.Styles>
 </Application>

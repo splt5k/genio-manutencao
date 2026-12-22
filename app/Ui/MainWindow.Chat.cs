@@ -12,22 +12,37 @@ namespace Genio.Ui;
 
 public sealed partial class MainWindow
 {
-    private readonly StackPanel _chatPanel = new() { Spacing = 14, Margin = new Thickness(24, 18, 24, 8) };
+    private readonly StackPanel _chatPanel = new() { Spacing = 16, Margin = new Thickness(20, 18, 20, 14), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ScrollViewer _chatScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    private readonly TextBox _input = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 46, MaxHeight = 150, Watermark = "Descreva o problema deste PC…  (Enter envia · Shift+Enter quebra linha)" };
-    private readonly Button _sendBtn = new() { Content = "Enviar", Classes = { "primary" }, MinWidth = 96 };
-    private readonly WrapPanel _chips = new();
+    private readonly TextBox _input = new()
+    {
+        AcceptsReturn = true,
+        TextWrapping = TextWrapping.Wrap,
+        MinHeight = 40,
+        MaxHeight = 140,
+        BorderThickness = new Thickness(0),
+        Background = Brushes.Transparent,
+        Padding = new Thickness(6, 9),
+        Watermark = "Descreva o problema deste PC… (Enter envia · Shift+Enter quebra linha)"
+    };
+    private readonly Button _sendBtn = new() { Content = "Enviar", Classes = { "primary" }, MinWidth = 86, Height = 38, Padding = new Thickness(14, 0), VerticalAlignment = VerticalAlignment.Bottom, VerticalContentAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Center };
+    private Border? _composerBorder;
+    private readonly WrapPanel _chips = new() { IsVisible = false };
     private readonly Grid _chatView = new() { RowDefinitions = new RowDefinitions("*,Auto") };
     private readonly Grid _histView = new() { IsVisible = false };
-    private readonly StackPanel _histList = new() { Spacing = 8, Margin = new Thickness(24, 18) };
+    private readonly StackPanel _histList = new() { Spacing = 10, Margin = new Thickness(24, 18), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Border _banner = new() { IsVisible = false };
+    private readonly Border _undoBar = new() { IsVisible = false, CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 8), BorderThickness = new Thickness(1) };
     private Control? _welcome;
+    private int _visibleTurnCounter;
 
     private IEngine? _engine;
     private EngineMode _mode = EngineMode.Rapido;
     private bool _contextSent;
     private string? _modePrefix;
     private string? _resumeText;
+    private string _lastSentPayload = "";
+    private bool _isTurnRunning;
 
     // bolha em streaming
     private StringBuilder? _sb;
@@ -40,280 +55,364 @@ public sealed partial class MainWindow
 
     private Control BuildRightPanel()
     {
-        // abas
+        WireTurnControllerEvents();
+
+        // abas limpas
         _tabChat.IsChecked = true;
         _tabChat.Click += (_, _) => ShowTab(true);
         _tabHist.Click += (_, _) => ShowTab(false);
-        _exportBtn = new Button { Content = "Exportar PDF", Classes = { "ghost" }, Padding = new Thickness(12, 6), VerticalAlignment = VerticalAlignment.Center };
-        ToolTip.SetTip(_exportBtn, "Salva a conversa inteira em PDF na pasta Dados\\exportar");
+        _exportBtn = new Button { Content = "Exportar PDF", Classes = { "ghost" }, FontSize = 12, Padding = new Thickness(11, 5), VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(_exportBtn, "Salva a conversa inteira em PDF na pasta data\\exportar");
         _exportBtn.Click += async (_, _) => await ExportChatAsync();
+        var newChatBtn = new Button { Content = "+ Novo chat", Classes = { "ghost" }, FontSize = 12, Padding = new Thickness(11, 5), VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(newChatBtn, "Encerra o atendimento atual e inicia um novo chat do zero");
+        newChatBtn.Click += (_, _) => ConfirmNewEngagement();
         var tabsLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { _tabChat, _tabHist } };
-        Grid.SetColumn(_exportBtn, 1);
-        var tabs = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(24, 14, 24, 0), Children = { tabsLeft, _exportBtn } };
+        var tabsRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { newChatBtn, _exportBtn } };
+        Grid.SetColumn(tabsRight, 1);
+        var tabs = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(20, 12, 20, 8), Children = { tabsLeft, tabsRight } };
 
-        // chat
-        _chatScroll.Content = _chatPanel;
+        // coluna de leitura centralizada (MaxWidth = 760)
+        var chatCenter = new Grid { Children = { _chatPanel }, HorizontalAlignment = HorizontalAlignment.Stretch };
+        _chatScroll.Content = chatCenter;
         _chatPanel.Children.Add(_banner);
+        _chatPanel.Children.Add(_stopBanner);
+        _chatPanel.Children.Add(_undoBar);
         _welcome = BuildWelcome();
         _chatPanel.Children.Add(_welcome);
 
-        foreach (var q in Prompts.Quick)
-        {
-            var b = new Button { Content = q.Label, Classes = { "chip" } };
-            b.Click += (_, _) => _ = SendUserAsync(q.Prompt, q.Label, q.Broad);
-            _chips.Children.Add(b);
-        }
-
-        // Túnel: roda antes do TextBox (que com AcceptsReturn trataria o Enter como quebra de linha).
+        // composer limpo: [anexar] [mic] [TextBox sempre editavel] [Enviar / PARAR contextual]
         _input.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift)) { e.Handled = true; _ = SendFromInputAsync(); }
-            else if (e.Key == Key.V && e.KeyModifiers.HasFlag(KeyModifiers.Control)) { _ = PasteAsync(); }
+            if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                e.Handled = true;
+                _ = SendFromInputAsync(forceSend: true);
+            }
+            else if (e.Key == Key.V && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            {
+                _ = PasteAsync();
+            }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        _sendBtn.Click += async (_, _) => await SendFromInputAsync();
-        _stopBtn.Click += async (_, _) => await StopNowAsync();
 
-        var attachBtn = new Button { Content = "📎", Classes = { "ghost" }, VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 16 };
-        ToolTip.SetTip(attachBtn, "Anexar imagem ou arquivo (também vale colar com Ctrl+V ou arrastar para a janela)");
+        _sendBtn.Click += async (_, _) =>
+        {
+            if (_isTurnRunning) await StopNowAsync();
+            else await SendFromInputAsync(forceSend: true);
+        };
+
+        var attachBtn = new Button
+        {
+            Content = "📎",
+            Classes = { "subtle" },
+            Width = 38,
+            Height = 38,
+            CornerRadius = new CornerRadius(9),
+            VerticalAlignment = VerticalAlignment.Bottom,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            FontSize = 15
+        };
+        ToolTip.SetTip(attachBtn, "Anexar imagem ou arquivo (Ctrl+V ou arrastar para a janela)");
         attachBtn.Click += async (_, _) => await PickFilesAsync();
-        attachBtn.Margin = new Thickness(0, 0, 8, 0);
-        var micBtn = BuildMicButton();
-        var inputRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto") };
-        Grid.SetColumn(_input, 1); inputRow.Children.Add(attachBtn);
-        Grid.SetColumn(micBtn, 2);
-        _stopBtn.Margin = new Thickness(10, 0, 0, 0); _stopBtn.VerticalAlignment = VerticalAlignment.Stretch; _stopBtn.VerticalContentAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(_stopBtn, 3);
-        _sendBtn.Margin = new Thickness(10, 0, 0, 0); _sendBtn.VerticalAlignment = VerticalAlignment.Stretch; _sendBtn.VerticalContentAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(_sendBtn, 4);
-        inputRow.Children.Add(_input); inputRow.Children.Add(micBtn); inputRow.Children.Add(_stopBtn); inputRow.Children.Add(_sendBtn);
 
-        var bottom = new StackPanel { Spacing = 10, Margin = new Thickness(24, 6, 24, 18), Children = { _subPanel, _chips, _attachBar, inputRow, BuildModelBar() } };
+        var micBtn = BuildMicButton();
+
+        var inputRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = 4 };
+        Grid.SetColumn(micBtn, 1);
+        Grid.SetColumn(_input, 2);
+        Grid.SetColumn(_sendBtn, 3);
+        inputRow.Children.Add(attachBtn);
+        inputRow.Children.Add(micBtn);
+        inputRow.Children.Add(_input);
+        inputRow.Children.Add(_sendBtn);
+
+        _composerBorder = new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(6),
+            Child = inputRow
+        };
+        RefreshComposerVisuals();
+
+        var bottomInner = new StackPanel
+        {
+            Spacing = 8,
+            MaxWidth = 760,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Children = { _subPanel, _attachBar, _composerBorder, BuildModelBar() }
+        };
+        var bottom = new Border
+        {
+            Padding = new Thickness(20, 8, 20, 14),
+            Child = bottomInner
+        };
         Grid.SetRow(bottom, 1);
         Grid.SetRow(_chatScroll, 0);
-        _chatView.Children.Add(_chatScroll); _chatView.Children.Add(bottom);
+        _chatView.Children.Add(_chatScroll);
+        _chatView.Children.Add(bottom);
 
-        _histView.Children.Add(new ScrollViewer { Content = _histList });
+        _histView.Children.Add(new ScrollViewer { Content = _histList, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
 
         var area = new Grid();
-        area.Children.Add(_chatView); area.Children.Add(_histView);
-        var panel = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
-        Grid.SetRow(area, 1);
-        panel.Children.Add(tabs); panel.Children.Add(area);
-        return new Border { Margin = new Thickness(6, 16, 16, 16), Classes = { "card" }, Padding = new Thickness(0), Child = panel, ClipToBounds = true };
+        area.Children.Add(_chatView);
+        area.Children.Add(_histView);
+
+        var tabSep = new Border { Height = 1, Background = Pal.B(Pal.Hairline) };
+        var panel = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
+        Grid.SetRow(tabSep, 1);
+        Grid.SetRow(area, 2);
+        panel.Children.Add(tabs);
+        panel.Children.Add(tabSep);
+        panel.Children.Add(area);
+
+        _rightCardBorder = new Border
+        {
+            Margin = new Thickness(6, 14, 16, 14),
+            Classes = { "card" },
+            Padding = new Thickness(0),
+            Child = panel,
+            ClipToBounds = true
+        };
+        return _rightCardBorder;
+    }
+
+    private void RefreshComposerVisuals()
+    {
+        if (_composerBorder == null) return;
+        _composerBorder.Background = Pal.B(Pal.InputBg);
+        if (_dictation?.IsActive == true)
+            _composerBorder.BorderBrush = Pal.B(_voicePulse ? Pal.Bad : Pal.Gold);
+        else
+            _composerBorder.BorderBrush = Pal.B(Pal.Border);
     }
 
     private void ShowTab(bool chat)
     {
-        _tabChat.IsChecked = chat; _tabHist.IsChecked = !chat;
-        _chatView.IsVisible = chat; _histView.IsVisible = !chat;
+        _tabChat.IsChecked = chat;
+        _tabHist.IsChecked = !chat;
+        _chatView.IsVisible = chat;
+        _histView.IsVisible = !chat;
         if (_exportBtn != null) _exportBtn.IsVisible = chat;
         if (!chat) RefreshHistory();
     }
 
     private Control BuildWelcome()
     {
-        var logoHost = new Grid { Width = 84, Height = 84, HorizontalAlignment = HorizontalAlignment.Center };
+        var logoHost = new Grid { Width = 64, Height = 64, HorizontalAlignment = HorizontalAlignment.Center };
         logoHost.Children.Add(new Logo());
+
+        // 4 cartoes de atalho do PRD em grade 2x2 (LocalRouter primeiro = 0 tokens)
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,*"),
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
+            ColumnSpacing = 10,
+            RowSpacing = 10,
+            MaxWidth = 640,
+            Margin = new Thickness(0, 14, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+
+        var shortcuts = LocalRouter.Shortcuts;
+        for (int i = 0; i < shortcuts.Length && i < 4; i++)
+        {
+            var sc = shortcuts[i];
+            var btn = new Button
+            {
+                Classes = { "shortcut" },
+                Content = new StackPanel
+                {
+                    Spacing = 4,
+                    Children =
+                    {
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            Spacing = 6,
+                            Children =
+                            {
+                                new TextBlock { Text = sc.Title, FontSize = 13.5, FontWeight = FontWeight.SemiBold },
+                                new Border
+                                {
+                                    CornerRadius = new CornerRadius(5),
+                                    Padding = new Thickness(5, 1),
+                                    Background = Pal.B(Pal.TealSoft),
+                                    Child = new TextBlock { Text = "local", FontSize = 10, FontWeight = FontWeight.SemiBold, Foreground = Pal.B(Pal.Teal) }
+                                }
+                            }
+                        },
+                        new TextBlock { Text = sc.Subtitle, Classes = { "muted" }, FontSize = 11.5, TextWrapping = TextWrapping.Wrap }
+                    }
+                }
+            };
+            btn.Click += (_, _) => RunLocalShortcut(sc.Id, sc.Title);
+            Grid.SetColumn(btn, i % 2);
+            Grid.SetRow(btn, i / 2);
+            grid.Children.Add(btn);
+        }
+
         return new StackPanel
         {
-            Spacing = 8, Margin = new Thickness(0, 40, 0, 0),
+            Spacing = 8,
+            Margin = new Thickness(0, 32, 0, 12),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Children =
             {
                 logoHost,
-                new TextBlock { Text = "Como posso ajudar neste PC?", FontSize = 22, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center },
-                new TextBlock { Text = "Descreva o problema com suas palavras ou use um atalho abaixo.\nEu só investigo o que você pedir — nada roda sozinho.", Classes = { "muted" }, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center }
+                new TextBlock { Text = "Como posso ajudar neste PC?", FontSize = 21, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center },
+                new TextBlock
+                {
+                    Text = "Escolha um atalho local (0 tokens) ou descreva o problema com suas palavras.",
+                    Classes = { "muted" },
+                    FontSize = 13,
+                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                },
+                grid
             }
         };
     }
 
-    // ================= inicialização =================
+    private void RunLocalShortcut(string shortcutId, string title)
+    {
+        if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
+        var decision = LocalRouter.Route(title, false, shortcutId, AppSession.Machine, _lastSnapshot, _lastHealth);
+        AddUserBubble(title);
+        AppSession.Store.Log("usuario", PcStore.Trunc(title, 400));
+        AppSession.Store.AppendChat("user", title);
+        AppSession.Conversations?.AddTurn(new BranchTurn(Guid.NewGuid().ToString("N")[..12], "user", title, DateTime.UtcNow));
+        ShowLocalAnswerCard(title, decision);
+    }
+
+    private void ShowLocalAnswerCard(string userPrompt, RouteDecision decision)
+    {
+        string md = decision.LocalResponseMarkdown ?? "Sem leitura local disponível.";
+        RenderLocalAnswerBubble(userPrompt, md, decision.LocalDetails, decision.OfferAnalyzeWithAi);
+
+        AppSession.Store.Log("ia", "[local] " + PcStore.Trunc(md, 400));
+        AppSession.Store.AppendChat("ia", md);
+        AppSession.Conversations?.AddTurn(new BranchTurn(Guid.NewGuid().ToString("N")[..12], "ia", md, DateTime.UtcNow, ToolSummary: decision.LocalDetails, IsLocalAnswer: true));
+        RefreshCostFooter();
+        ScrollEnd();
+    }
+
+    private void RenderLocalAnswerBubble(string userPrompt, string md, string? localDetails, bool offerAnalyzeWithAi)
+    {
+        var stack = new StackPanel { Spacing = 8 };
+
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        head.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 2),
+            Background = Pal.B(Pal.TealSoft),
+            Child = new TextBlock { Text = "Leitura local · 0 tokens", FontSize = 10.5, FontWeight = FontWeight.SemiBold, Foreground = Pal.B(Pal.Teal) }
+        });
+        stack.Children.Add(head);
+        stack.Children.Add(MarkdownLite.Build(md));
+
+        if (!string.IsNullOrWhiteSpace(localDetails))
+        {
+            var detailBox = new Border
+            {
+                IsVisible = false,
+                Background = Pal.B(Pal.CodeBg),
+                BorderBrush = Pal.B(Pal.Border),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 7),
+                Child = new SelectableTextBlock { Text = localDetails, FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = Pal.B(Pal.Text) }
+            };
+            var toggle = new Button { Content = "▸ Ver detalhes da leitura", Classes = { "subtle" }, FontSize = 11.5, Padding = new Thickness(4, 2), MinHeight = 0, HorizontalAlignment = HorizontalAlignment.Left };
+            toggle.Click += (_, _) =>
+            {
+                detailBox.IsVisible = !detailBox.IsVisible;
+                toggle.Content = detailBox.IsVisible ? "▾ Ocultar detalhes" : "▸ Ver detalhes da leitura";
+            };
+            stack.Children.Add(toggle);
+            stack.Children.Add(detailBox);
+        }
+
+        if (offerAnalyzeWithAi)
+        {
+            var aiBtn = new Button { Content = "Analisar com IA", Classes = { "primary" }, Padding = new Thickness(14, 7), FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Left };
+            aiBtn.Click += async (_, _) =>
+            {
+                aiBtn.IsEnabled = false;
+                string enriched = $"Analise este diagnóstico local para \"{userPrompt}\" e recomende a causa e a ação:\n\n{md}\n{(localDetails ?? "")}";
+                await SendUserAsync(enriched, $"Analisar com IA: {userPrompt}", false, showBubble: false);
+            };
+            stack.Children.Add(aiBtn);
+        }
+
+        var logoHost = new Grid { Width = 28, Height = 28, VerticalAlignment = VerticalAlignment.Top };
+        logoHost.Children.Add(new Logo());
+        var card = new Border
+        {
+            Background = Pal.B(Pal.AiBubbleBg),
+            BorderBrush = Pal.B(Pal.AiBubbleBorder),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14, 14, 14, 4),
+            Padding = new Thickness(14, 11),
+            Child = stack
+        };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), HorizontalAlignment = HorizontalAlignment.Stretch };
+        card.Margin = new Thickness(10, 0, 0, 0);
+        Grid.SetColumn(card, 1);
+        row.Children.Add(logoHost);
+        row.Children.Add(card);
+        _chatPanel.Children.Add(row);
+    }
+
+    // ================= inicializacao =================
     private async Task InitAsync()
     {
         var store = AppSession.Store;
         var m = AppSession.Machine;
         SetStatus("Iniciando atendimento…", true);
 
-        // histórico e faixa de contexto
+        // Inicializa ActionJournal e ConversationStore para o atendimento atual
+        AppSession.Journal = new ActionJournal(m.MachineId);
+        AppSession.Journal.LoadAndRecover(_ => ReconcileOutcome.Unconfirmed);
+        AppSession.Conversations = new ConversationStore();
+        var curEng = store.CurrentEngagement();
+        var legacyChat = curEng == null ? null : store.ReadEngagementChat(curEng);
+        AppSession.Conversations.LoadOrMigrate(m.MachineId, legacyChat);
+
         switch (store.Arrival)
         {
             case Arrival.NewPc:
                 store.Log("inicio", "Primeiro atendimento neste PC.");
-                ShowBanner("PC novo", $"Criei um perfil isolado para {m.Hostname}. Nada de outros computadores se mistura aqui.", Pal.Teal);
+                ShowBanner("PC novo", $"Perfil isolado criado para {m.Hostname}. Nada de outros computadores se mistura aqui.", Pal.Teal);
                 break;
             case Arrival.KnownPc:
                 store.Log("inicio", $"Novo atendimento (#{store.PreviousEngagements + 1}).");
-                ShowBanner($"PC conhecido · atendimento #{store.PreviousEngagements + 1}", $"Já passei por aqui em {store.State.FirstSeen:dd/MM/yyyy}. O histórico deste PC está na aba ao lado.", Pal.Teal, withHistory: true);
+                ShowBanner($"PC conhecido · atendimento #{store.PreviousEngagements + 1}", $"Já passei por aqui em {store.State.FirstSeen:dd/MM/yyyy}. Veja o histórico na aba ao lado.", Pal.Teal, withHistory: true);
                 break;
             case Arrival.RebootResume:
                 store.Log("reboot", "Reinicialização detectada; atendimento retomado.");
                 _resumeText = store.BuildResumeSummary();
-                ShowBanner("Reinicialização detectada — atendimento retomado", "Lembro do que foi feito antes de reiniciar. Posso continuar de onde paramos e conferir se o reparo funcionou.", Pal.Gold, withHistory: true, resumeButton: true);
+                ShowBanner("Reinicialização detectada - atendimento retomado", "Lembro do que foi feito antes de reiniciar. Podemos conferir se o reparo funcionou.", Pal.Gold, withHistory: true, resumeButton: true);
                 break;
             case Arrival.SameBootResume:
                 store.Log("nota", "Gênio reaberto sem reinicialização.");
                 _resumeText = store.BuildResumeSummary();
-                ShowBanner("Atendimento em andamento retomado", "O Gênio foi reaberto neste mesmo boot. A conversa anterior continua disponível.", Pal.Gold, withHistory: true, resumeButton: true);
+                ShowBanner("Atendimento em andamento retomado", "A conversa anterior continua disponível logo abaixo.", Pal.Gold, withHistory: true, resumeButton: true);
                 break;
         }
         if (store.Arrival is Arrival.SameBootResume or Arrival.RebootResume) RestoreChat();
         if (Enum.TryParse<EngineMode>(store.State.Mode, true, out var saved)) { _mode = saved; SyncModeButtons(); }
 
+        RefreshCostFooter();
         StartTelemetry();
 
-        if (AppSession.Demo) { await StartEngineAsync(); await DemoHooksAsync(); return; }
+        if (AppSession.Demo) { await StartEngineAsync(); return; }
 #if DEBUG
-        // Somente em desenvolvimento: usa a sessão que já existe neste PC, sem passar pelo cofre.
-        if (Environment.GetEnvironmentVariable("GENIO_NOAUTH") == "1") { await StartEngineAsync(); await DemoHooksAsync(); return; }
+        if (Environment.GetEnvironmentVariable("GENIO_NOAUTH") == "1") { await StartEngineAsync(); return; }
 #endif
         await BeginAuthAsync();
-    }
-
-    /// <summary>Só no modo demo (GENIO_DEMO=1): permite fotografar telas/estados para QA visual.</summary>
-    private async Task DemoHooksAsync()
-    {
-        string show = Environment.GetEnvironmentVariable("GENIO_DEMO_SHOW") ?? "";
-        string msg = Environment.GetEnvironmentVariable("GENIO_DEMO_MSG") ?? "";
-        if (msg.Length > 0) { await SendUserAsync(msg, msg, false); await Task.Delay(4500); }
-        if (int.TryParse(Environment.GetEnvironmentVariable("GENIO_DEMO_PICK"), out int pick))
-        {
-            await Task.Delay(6000);
-            _cbModel.SelectedIndex = pick;       // dispara a troca real de modelo (salva e reinicia o motor)
-            await Task.Delay(6000);
-        }
-        switch (show)
-        {
-            case "hist": ShowTab(false); break;
-            case "close": ShowCloseDialog(); break;
-            case "unlock": ShowUnlock(); break;
-            case "onboard": ShowOnboarding(); break;
-            case "password": ShowCreatePassword("{}"); break;
-#if DEBUG
-            case "alert":
-                await Task.Delay(9000);   // espera a 1ª varredura de saúde
-                OpenErrorsDialog();
-                break;
-            case "restart": await RestartWithSummaryAsync(); break;
-            case "killconfirm": ConfirmKill(Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? ""); break;
-            case "kill": await KillAsync(Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? ""); Paths.Log("demo: kill concluído"); break;
-            case "md":
-                ShowTab(true); if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
-                AddUserBubble("por que vc usou driver generico?"); AppSession.Store.AppendChat("user", "por que vc usou driver generico?"); BeginLiveBubble();
-                FinishTurn("Boa cobrança. Segue a explicação direta dos três pontos:\n\n### 1. Por que foi usado o `Microsoft IPP Class Driver`\n- Na verificação do repositório de drivers (`Get-PrinterDriver` e `pnputil /enum-drivers`), não havia nenhum driver **Kyocera** presente.\n- O `Microsoft IPP Class Driver` é nativo do Windows 11.\n\n### 2. Driver Nativo vs. Oficial\n| Aspecto | Nativo (`Microsoft IPP Class Driver`) | Oficial (`Kyocera KX Driver`) |\n|---|---|---|\n| **Impressão básica** | Funciona (A4, duplex) | Funciona |\n| **Recursos avançados** | Limitado ao padrão IPP | Libera **códigos de departamento** |\n| **Scanner no PC** | Não instala driver de scanner | Junto com o pacote TWAIN/WIA ou *Kyocera Quick Scan* |\n\n### 3. Você consegue escanear do painel?\n- **Não**, nem com o IPP.\n  1. Neste PC: criar uma pasta via SMB.\n  2. Na impressora: cadastrar este PC no Livro de Endereços.\n\n---\nTexto final.\n\n```mudancas\n- Driver oficial Kyocera KX instalado | Remover em Impressoras > Propriedades do servidor de impressão\n- Impressora padrão alterada para ECOSYS M2640idw | Definir outra como padrão\n```"); break;
-            case "histdet": await Task.Delay(6000); ShowTab(false); ShowEngagement(AppSession.Store.ReadEngagements().Last(), Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") == "chg"); break;
-            case "newatt": await Task.Delay(6000); await StartNewEngagementAsync(); break;
-            case "pause": await Task.Delay(5000); FinishAndClose(false); break;
-            case "reopen": await Task.Delay(6000); await ReopenEngagementAsync(AppSession.Store.ReadEngagements().First()); break;
-            case "rule":
-                ShowTab(true); if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
-                AddUserBubble("nunca instala driver generico, usa o oficial!"); AppSession.Store.AppendChat("user", "nunca instala driver generico, usa o oficial!"); BeginLiveBubble();
-                FinishTurn("Entendido, você tem razão. Vou buscar o driver oficial do fabricante daqui em diante.\n\n```regra\nInstale sempre o driver oficial do fabricante; nunca use o genérico do Windows sem avisar o técnico.\n```"); break;
-            case "rulesdlg": await Task.Delay(7000); Rules.Add("Responda sempre em português."); ShowRulesDialog(); Paths.Log("demo: ctx=" + Prompts.Context(AppSession.Machine, _mode, null).Contains("Responda sempre em português")); break;
-            case "sub":   // GENIO_DEMO_SLOW=ms (duração das tarefas); GENIO_DEMO_Q=stop para testar o ■ Parar
-                {
-                    AppSession.Store.State.SubModel = "demo-sub";
-                    ShowTab(true); if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
-                    AddUserBubble("Veja a rede e o disco deste PC"); BeginLiveBubble();
-                    FinishTurn("Vou delegar a rede e o disco e continuo aqui com você.\n\n```tarefa rede\nVerifique DNS, gateway e latência. Somente leitura.\n```\n\n```tarefa disco\nVerifique SMART e espaço livre dos discos. Somente leitura.\n```");
-                    await Task.Delay(1800);
-                    _input.Text = "Enquanto isso, como está a memória?"; await SendFromInputAsync();
-                    Paths.Log($"demo: subs={_subs.Count(s => !s.Done)} painel={_subPanel.IsVisible} gerenteBusy={_engine?.Busy} fila={_queue.Count}");
-                    await Task.Delay(int.TryParse(Environment.GetEnvironmentVariable("GENIO_DEMO_HOLD"), out int hold) ? hold : 0);
-                    if (Environment.GetEnvironmentVariable("GENIO_DEMO_Q") == "stop") { await StopNowAsync(); Paths.Log($"demo: após Parar subs={_subs.Count} fila={_queue.Count}"); }
-                    await Task.Delay(9000);
-                    Paths.Log($"demo: final subs={_subs.Count(s => !s.Done)} fila={_queue.Count} bolhas={_chatPanel.Children.Count}");
-                    break;
-                }
-            case "queue":   // GENIO_DEMO_SLOW=1; GENIO_DEMO_Q=wait|interrupt|stop
-                {
-                    string mode = Environment.GetEnvironmentVariable("GENIO_DEMO_Q") ?? "wait";
-                    await Task.Delay(2500);
-                    _input.Text = "Verifique o espaço do disco C:"; await SendFromInputAsync();
-                    await Task.Delay(1000);
-                    _input.Text = mode == "wait" ? "Depois confira também a memória" : "Na verdade, esquece o disco e veja a memória";
-                    await SendFromInputAsync();
-                    _input.Text = "E me diga o uptime"; await SendFromInputAsync();
-                    Paths.Log($"demo: fila={_queue.Count} busy={_engine?.Busy} parar={_stopBtn.IsVisible} cmd={_runningCmd}");
-                    await Task.Delay(3500);   // janela para captura
-                    if (mode == "interrupt") await InterruptAndSendAsync();
-                    else if (mode == "stop") await StopNowAsync();
-                    await Task.Delay(6000);
-                    Paths.Log($"demo: depois fila={_queue.Count} busy={_engine?.Busy} bolhas={_chatPanel.Children.Count} interrompido={_interrupted}");
-                    break;
-                }
-            case "mic":
-                {
-                    bool has = MicRecorder.HasDevice; string res = "sem dispositivo";
-                    if (has)
-                    {
-                        try { using var mr = new MicRecorder(); mr.Start(); await Task.Delay(2500); var sm = mr.Stop(); res = $"amostras={sm.Length} ({sm.Length / 16000.0:0.0}s) pico={Transcriber.Peak(sm):0.000}"; }
-                        catch (Exception ex) { res = "erro: " + ex.Message; }
-                    }
-                    Paths.Log($"demo: mic dispositivo={has} {res}");
-                    break;
-                }
-            case "micsend":
-                {
-                    await Task.Delay(3000);
-                    await ToggleMicAsync();
-                    await Task.Delay(9000);
-                    Paths.Log($"demo: micsend antes: gravando={_rec != null} caixa=[{_input.Text}]");
-                    await SendFromInputAsync();
-                    Paths.Log($"demo: micsend depois: gravando={_rec != null} caixa=[{_input.Text}] readonly={_input.IsReadOnly} mic={(_micBtn!.IsEnabled)}");
-                    break;
-                }
-            case "micui":
-                {
-                    await Task.Delay(3000);
-                    await ToggleMicAsync();
-                    for (int i = 0; i < 4; i++) { await Task.Delay(3500); Paths.Log($"demo: micui parcial {i}: [{_input.Text}] readonly={_input.IsReadOnly}"); }
-                    await ToggleMicAsync();
-                    Paths.Log($"demo: micui final: [{_input.Text}] readonly={_input.IsReadOnly}");
-                    break;
-                }
-            case "voice":
-                {
-                    string wav = Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? "";
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    await VoiceAssets.EnsureAsync();
-                    using var wr = new NAudio.Wave.WaveFileReader(wav);
-                    var pcm = new byte[wr.Length]; int got = wr.Read(pcm, 0, pcm.Length);
-                    var smp = MicRecorder.ToFloat(pcm[..got]);
-                    string txt = await Transcriber.RunAsync(smp);
-                    Paths.Log($"demo: voz pico={Transcriber.Peak(smp):0.00} dur={smp.Length / 16000.0:0.0}s tempo={sw.Elapsed.TotalSeconds:0.0}s texto=[{txt}]");
-                    _input.Text = txt;
-                    break;
-                }
-            case "livelog":
-                await Task.Delay(6000);
-                AddUserBubble("Diagnóstico geral"); BeginLiveBubble();
-                var lg = _liveLog;
-                AddLiveLog(lg, "think", "Vou avaliar a saúde dos discos, o uso de recursos e os erros recentes do sistema usando as ferramentas de leitura antes de priorizar os achados.");
-                AddLiveLog(lg, "tool", "Ferramenta de diagnóstico: genio_saude_discos");
-                AddLiveLog(lg, "ok", "concluído");
-                AddLiveLog(lg, "cmd", "Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | Select-Object displayName, productState; Get-MpComputerStatus | Select-Object AntivirusEnabled, RealTimeProtectionEnabled");
-                AddLiveLog(lg, "ok", "concluído");
-                AddLiveLog(lg, "edit", "Alterando hosts");
-                AddLiveLog(lg, "cmd", "sfc /scannow");
-                AddLiveLog(lg, "fail", "falhou (código 2)");
-                if (Environment.GetEnvironmentVariable("GENIO_DEMO_MSG") == "fim") { var tg = (ValueTuple<Button, ScrollViewer>)lg!.Tag!; _sb!.Append("Pronto, resumo do diagnóstico."); FinishTurn(null); await Task.Delay(1500); Paths.Log($"demo: scrollVisible={tg.Item2.IsVisible} btn={tg.Item1.Content} steps={_liveLogSteps}"); }
-                break;
-            case "attach":
-                await Task.Delay(7000);
-                foreach (var p in (Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)) await AddAttachmentFileAsync(p);
-                bool pasted = await PasteAsync();
-                Paths.Log("demo: colou=" + pasted + " anexos=" + _attachments.Count);
-                if (Environment.GetEnvironmentVariable("GENIO_DEMO_MSG") == "send") { _input.Text = "veja os anexos"; await SendFromInputAsync(); }
-                break;
-            case "export": await Task.Delay(8000); await ExportChatAsync(); Paths.Log("demo: export ok"); break;
-            case "menu":
-                await Task.Delay(9000);
-                foreach (var r in _procsPanel.Children.OfType<Grid>().Where(r => (r.Children[0] as TextBlock)?.Text == (Environment.GetEnvironmentVariable("GENIO_DEMO_KILL") ?? "svchost")).Take(1)) r.ContextMenu?.Open(r);
-                await Task.Delay(4000);
-                Paths.Log("demo: freeze=" + _procFreeze);
-                break;
-            case "killprot": ConfirmKill("svchost"); Paths.Log("demo: svchost overlay=" + _overlay.IsVisible); break;
-#endif
-        }
     }
 
     private void SyncModeButtons()
@@ -327,8 +426,10 @@ public sealed partial class MainWindow
     {
         var target = clicked == _modeSeguro ? EngineMode.Seguro : clicked == _modeCompleto ? EngineMode.Completo : EngineMode.Rapido;
         if (_engine?.Busy == true) { SyncModeButtons(); SetStatus("Aguarde a resposta atual terminar para trocar de modo."); return; }
-        _mode = target; SyncModeButtons();
-        AppSession.Store.State.Mode = target.ToString().ToLowerInvariant(); AppSession.Store.Save();
+        _mode = target;
+        SyncModeButtons();
+        AppSession.Store.State.Mode = target.ToString().ToLowerInvariant();
+        AppSession.Store.Save();
         AppSession.Store.Log("nota", $"Modo alterado para {target}.");
         _modePrefix = Prompts.ModeNote(target);
         SetStatus($"Modo {target} ativo.");
@@ -347,7 +448,7 @@ public sealed partial class MainWindow
             if (AppSession.MotorPath == null || !File.Exists(AppSession.MotorPath))
             {
                 SetEngineState("Motor ausente", Pal.Bad);
-                AddNotice("Motor de IA não encontrado", "Não achei o agy.exe. Use a versão do Gênio com o motor embutido (build.ps1) ou coloque o agy.exe em Dados\\motor\\.", true);
+                AddNotice("Motor de IA não encontrado", "Não achei o agy.exe em data\\motor\\.", true);
                 SetStatus("Motor de IA ausente.");
                 return;
             }
@@ -363,7 +464,7 @@ public sealed partial class MainWindow
             await _engine.StartAsync();
             SetEngineState("IA pronta", Pal.Ok);
             StartInfoLoops();
-            SetStatus("Pronto. Descreva o problema ou escolha um atalho.");
+            SetStatus("Pronto. Escolha um atalho ou descreva o problema.");
         }
         catch (Exception ex)
         {
@@ -376,7 +477,6 @@ public sealed partial class MainWindow
 
     private Control? _authCard, _authNotice;
 
-    /// <summary>Um único aviso de login; o próximo envio (ou o botão) confere de novo.</summary>
     private void OnAuthNeeded()
     {
         _engineDead = true;
@@ -384,12 +484,24 @@ public sealed partial class MainWindow
         SetStatus("O motor de IA está sem login.");
         if (_authCard != null) _chatPanel.Children.Remove(_authCard);
         if (_authNotice != null) _chatPanel.Children.Remove(_authNotice);
-        AddNotice("O motor de IA pediu login", "A sessão não foi aceita pelo motor (pode ter expirado ou o motor foi atualizado). Nada fica tentando em segundo plano. Se persistir, use Conta → Sair da conta e entre de novo.", true);
+        AddNotice("O motor de IA pediu login", "A sessão não foi aceita pelo motor. Use Menu > Conta e segurança > Sair da conta e entre novamente.", true);
         _authNotice = _chatPanel.Children[^1];
         var retry = new Button { Content = "Tentar de novo", Classes = { "primary" }, Padding = new Thickness(12, 6), HorizontalAlignment = HorizontalAlignment.Left };
-        retry.Click += async (_, _) => { retry.IsEnabled = false; AgyAuth.Needed = false; _engineDead = false; await StartEngineAsync(); if (_engine != null && !AgyAuth.Needed) { retry.IsVisible = false; if (_authNotice != null) _authNotice.IsVisible = false; } };
+        retry.Click += async (_, _) =>
+        {
+            retry.IsEnabled = false;
+            AgyAuth.Needed = false;
+            _engineDead = false;
+            await StartEngineAsync();
+            if (_engine != null && !AgyAuth.Needed)
+            {
+                retry.IsVisible = false;
+                if (_authNotice != null) _authNotice.IsVisible = false;
+            }
+        };
         _authCard = retry;
-        _chatPanel.Children.Add(retry); ScrollEnd();
+        _chatPanel.Children.Add(retry);
+        ScrollEnd();
     }
 
     private void OnEngineEvent(EngineEvent e) => Dispatcher.UIThread.Post(() =>
@@ -397,10 +509,18 @@ public sealed partial class MainWindow
         switch (e.Kind)
         {
             case EngineEventKind.Ready:
-                if (!string.IsNullOrEmpty(e.ConversationId) && !e.ConversationId.StartsWith("demo-")) { AppSession.Store.State.ConversationId = e.ConversationId; AppSession.Store.Save(); AppSession.Store.NoteConversation(e.ConversationId); }
+                if (!string.IsNullOrEmpty(e.ConversationId) && !e.ConversationId.StartsWith("demo-"))
+                {
+                    AppSession.Store.State.ConversationId = e.ConversationId;
+                    AppSession.Store.Save();
+                    AppSession.Store.NoteConversation(e.ConversationId);
+                }
                 break;
             case EngineEventKind.Delta:
-                _sb?.Append(e.Text); _dirty = true;
+                if (_sb != null && _sb.Length == 0 && !string.IsNullOrEmpty(e.Text))
+                    AppSession.Turn.MarkFirstText(_lastTurnEpoch, _lastTurnId);
+                _sb?.Append(e.Text);
+                _dirty = true;
                 break;
             case EngineEventKind.Step:
                 if (!Prompts.IsActionStep(e.StepType)) break;
@@ -408,17 +528,22 @@ public sealed partial class MainWindow
                 {
                     bool done = e.StepState == "DONE";
                     if (done) { _stepsDone++; AppSession.Store.Log("acao", Prompts.FriendlyStep(e.StepType)); }
-                    _liveActivity.Text = done ? $"{_stepsDone} ação(ões) concluída(s)" : Prompts.FriendlyStep(e.StepType) + "…";
+                    _liveActivity.Text = done ? $"{_stepsDone} etapa(s) concluída(s)" : Prompts.FriendlyStep(e.StepType) + "…";
                     SetStatus(Prompts.FriendlyStep(e.StepType) + "…", true);
                 }
                 break;
             case EngineEventKind.TurnDone:
-                if (!string.IsNullOrEmpty(e.ConversationId) && !e.ConversationId.StartsWith("demo-")) { AppSession.Store.State.ConversationId = e.ConversationId; AppSession.Store.Save(); AppSession.Store.NoteConversation(e.ConversationId); }
-                FinishTurn(e.Text, e.Usage);
-                if (_queue.Count > 0)
+                if (!string.IsNullOrEmpty(e.ConversationId) && !e.ConversationId.StartsWith("demo-"))
                 {
-                    // fila segue sozinha ao fim do turno; após ■ Parar espera o técnico, a não ser que ele tenha pedido "interromper e enviar"
-                    if (e.Text != "(interrompido)" || _drainAfterCancel) { _drainAfterCancel = false; _ = DrainQueueAsync(); }
+                    AppSession.Store.State.ConversationId = e.ConversationId;
+                    AppSession.Store.Save();
+                    AppSession.Store.NoteConversation(e.ConversationId);
+                }
+                FinishTurn(e.Text, e.Usage);
+                if (_queue.Count > 0 && (e.Text != "(interrompido)" || _drainAfterCancel))
+                {
+                    _drainAfterCancel = false;
+                    _ = DrainQueueAsync();
                 }
                 break;
             case EngineEventKind.Error:
@@ -451,20 +576,45 @@ public sealed partial class MainWindow
     }
 
     // ================= enviar =================
-    private async Task SendFromInputAsync()
+    private async Task SendFromInputAsync(bool forceSend = false)
     {
-        // Enviar encerra o ditado: termina de converter o que foi falado e só então envia
-        if (_rec != null) await StopAndTranscribeAsync();
-        else while (_voiceBusy) await Task.Delay(100);
+        if (_dictation != null) await StopVoiceForSendAsync(fromUserStop: false);
+        else while (_voiceBusy) await Task.Delay(60);
+
         string text = _input.Text?.Trim() ?? "";
         if (text.Length == 0 && _attachments.Count == 0) return;
-        if (_engine == null) { SetStatus("A IA ainda não está pronta."); return; }
         if (text.Length == 0) text = "Analise o(s) arquivo(s) anexado(s).";
+
+        bool hasAtt = _attachments.Count > 0;
+        _draftText = text;
+        _draftAttachments = _attachments.ToList();
+
+        // Roteador local primeiro (0 tokens para consultas diretas e fechadas sem anexos)
+        if (!hasAtt && _engine?.Busy != true && _queue.Count == 0)
+        {
+            var route = LocalRouter.Route(text, false, null, AppSession.Machine, _lastSnapshot, _lastHealth);
+            if (route.Target == RouteTarget.LocalAnswer)
+            {
+                _input.Text = "";
+                if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
+                AddUserBubble(text);
+                AppSession.Store.Log("usuario", PcStore.Trunc(text, 400));
+                AppSession.Store.AppendChat("user", text);
+                AppSession.Conversations?.AddTurn(new BranchTurn(Guid.NewGuid().ToString("N")[..12], "user", text, DateTime.UtcNow));
+                ShowLocalAnswerCard(text, route);
+                _draftText = "";
+                _draftAttachments.Clear();
+                return;
+            }
+        }
+
+        if (_engine == null && !AppSession.Demo) { SetStatus("A IA ainda não está pronta."); return; }
+
         _input.Text = "";
         _stopped = false;
         var (ai, show) = TakeAttachments(text);
-        // IA trabalhando (ou já há mensagens esperando): entra na fila em vez de bloquear
-        if (_engine.Busy || _queue.Count > 0)
+
+        if (_engine != null && (_engine.Busy || _queue.Count > 0))
         {
             EnqueueMessage(text + ai, text + show, false);
             if (!_engine.Busy) await DrainQueueAsync();
@@ -478,28 +628,40 @@ public sealed partial class MainWindow
         if (_engine == null && !_engineDead) { if (showBubble) _input.Text = display; SetStatus("A IA ainda não está pronta."); return; }
         if (_engineDead)
         {
-            _engineDead = false; AgyAuth.Needed = false;
+            _engineDead = false;
+            AgyAuth.Needed = false;
             await StartEngineAsync();
-            if (_engine == null || _engineDead) { if (showBubble) _input.Text = display; return; }   // a mensagem volta para a caixa
+            if (_engine == null || _engineDead) { if (showBubble) _input.Text = display; return; }
         }
         if (_engine == null) return;
-        if (_engine.Busy) { SetStatus("Aguarde a resposta atual (ou clique em Parar)."); return; }
+        if (_engine.Busy) { EnqueueMessage(prompt, display, broad); return; }
         if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
         _stopped = false;
+        _stopBanner.IsVisible = false;
 
-        if (showBubble)   // mensagens vindas da fila já têm bolha e já foram registradas
+        if (showBubble)
         {
             AddUserBubble(display);
             AppSession.Store.Log("usuario", PcStore.Trunc(display, 400));
             AppSession.Store.AppendChat("user", display);
+            AppSession.Conversations?.AddTurn(new BranchTurn(Guid.NewGuid().ToString("N")[..12], "user", display, DateTime.UtcNow));
         }
 
-        _lastPrompt = prompt; _lastBroad = broad; _turnInFlight = true;
+        _lastPrompt = prompt;
+        _lastBroad = broad;
+        _turnInFlight = true;
+
+        var (epoch, turnId) = AppSession.Turn.BeginTurn();
+        _lastTurnEpoch = epoch;
+        _lastTurnId = turnId;
+        AppSession.Gate.ResetTurn(epoch, turnId);
+
         string payload = ComposePayload(prompt, broad);
+        _lastSentPayload = PrivacySanitizer.Sanitize(payload, Environment.UserName);
 
         BeginLiveBubble();
         SetBusyUi(true);
-        try { await _engine.SendAsync(payload); }
+        try { await _engine.SendAsync(_lastSentPayload); }
         catch (Exception ex)
         {
             FinishTurn(null);
@@ -516,28 +678,37 @@ public sealed partial class MainWindow
         var payload = new StringBuilder();
         if (!_contextSent)
         {
-            payload.AppendLine(Prompts.Context(AppSession.Machine, _mode, _resumeText, SubagentsOn)); _newRules.Clear();
-            _contextSent = true; _resumeText = null; _modePrefix = null; _subNote = null;
+            payload.AppendLine(Prompts.Context(AppSession.Machine, _mode, _resumeText, SubagentsOn));
+            _newRules.Clear();
+            _contextSent = true;
+            _resumeText = null;
+            _modePrefix = null;
+            _subNote = null;
         }
         else if (_modePrefix != null) { payload.AppendLine($"[{_modePrefix}]"); _modePrefix = null; }
         if (_subNote != null) { payload.AppendLine(_subNote); _subNote = null; }
         if (_interrupted)
         {
             payload.AppendLine("[O técnico interrompeu o seu trabalho anterior" + (_interruptCmd != null ? $" enquanto rodava: {ClipCmd(_interruptCmd)}" : "")
-                + ". Isso pode ter ficado incompleto: confira o estado atual antes de continuar e não presuma que terminou.]");
-            _interrupted = false; _interruptCmd = null;
+                + ". Isso pode ter ficado incompleto: confira o estado atual antes de continuar.]");
+            _interrupted = false;
+            _interruptCmd = null;
         }
-        if (_newRules.Count > 0) { foreach (var r in _newRules) payload.AppendLine($"[NOVA REGRA DO TÉCNICO, vale daqui em diante: {r}]"); _newRules.Clear(); }
+        if (_newRules.Count > 0)
+        {
+            foreach (var r in _newRules) payload.AppendLine($"[NOVA REGRA DO TÉCNICO, vale daqui em diante: {r}]");
+            _newRules.Clear();
+        }
         if (broad && _mode != EngineMode.Completo) payload.AppendLine("[O técnico autorizou investigação ampla neste pedido.]");
         payload.Append(prompt);
         return payload.ToString();
     }
 
-    /// <summary>A conversa guardada não existe mais (ex.: pasta do motor apagada): recomeça com o resumo do histórico.</summary>
     private async Task RecoverConversationAsync()
     {
         SetStatus("Conversa anterior não encontrada; recomeçando com o resumo do histórico…", true);
-        AppSession.Store.State.ConversationId = null; AppSession.Store.Save();
+        AppSession.Store.State.ConversationId = null;
+        AppSession.Store.Save();
         AppSession.Store.Log("nota", "Conversa anterior não encontrada; nova conversa iniciada com o resumo.");
         _contextSent = false;
         _resumeText = AppSession.Store.BuildEngagementSummary(AppSession.Store.CurrentEngagement()?.Number ?? 0);
@@ -550,30 +721,31 @@ public sealed partial class MainWindow
         }
     }
 
-    // Conversa longa: o agy reenvia o histórico inteiro a cada turno, então a entrada por turno só cresce
-    // (medido: 43 mil de entrada para uma pergunta trivial após 4 turnos com saídas grandes; `agy conversations compact` não reduz isso).
-    // O limite é uma heurística nossa, não um valor oficial.
     private const long LongConvInput = 100_000;
     private bool _longOffered;
 
     private Control LongConvCard(TokenUsage u)
     {
-        var go = new Button { Content = "Continuar com resumo", Classes = { "primary" }, Padding = new Thickness(12, 6) };
-        var skip = new Button { Content = "Ignorar", Classes = { "ghost" }, Padding = new Thickness(12, 6) };
+        var go = new Button { Content = "Continuar com resumo", Classes = { "primary" }, Padding = new Thickness(12, 5), FontSize = 12 };
+        var skip = new Button { Content = "Ignorar", Classes = { "ghost" }, Padding = new Thickness(12, 5), FontSize = 12 };
         var card = new Border
         {
-            Background = Pal.B("#1F1A0E"), BorderBrush = Pal.B(Pal.Gold), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12, 8), Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left
+            Background = Pal.B(Pal.AccentSoft),
+            BorderBrush = Pal.B(Pal.Gold),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 8),
+            Margin = new Thickness(0, 6, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left
         };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
-        row.Children.Add(go); row.Children.Add(skip);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0), Children = { go, skip } };
         card.Child = new StackPanel
         {
             Spacing = 2,
             Children =
             {
                 new TextBlock { Text = "Conversa longa", FontWeight = FontWeight.SemiBold, Foreground = Pal.B(Pal.Gold) },
-                new TextBlock { Text = $"Cada resposta já reenvia {TokenUsage.K(u.Input)} tokens de histórico. Reiniciar com o resumo do atendimento reduz esse gasto; o que já foi feito continua registrado.", Classes = { "muted" }, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 },
+                new TextBlock { Text = $"Cada resposta já reenvia {TokenUsage.K(u.Input)} tokens de histórico. Reiniciar com o resumo reduz o gasto.", Classes = { "muted" }, TextWrapping = TextWrapping.Wrap, MaxWidth = 560 },
                 row
             }
         };
@@ -590,27 +762,41 @@ public sealed partial class MainWindow
     private async Task RestartWithSummaryAsync()
     {
         var store = AppSession.Store;
-        store.State.ConversationId = null; store.Save();
-        store.Log("nota", "Conversa reiniciada com o resumo do atendimento para reduzir o gasto de tokens.");
-        _contextSent = false; _longOffered = false;
+        store.State.ConversationId = null;
+        store.Save();
+        store.Log("nota", "Conversa reiniciada com o resumo do atendimento.");
+        _contextSent = false;
+        _longOffered = false;
         _resumeText = store.BuildEngagementSummary(store.CurrentEngagement()?.Number ?? 0);
         await StartEngineAsync();
-        AddNotice("Conversa reiniciada", "A IA recomeçou com o resumo do atendimento. O histórico acima continua visível e registrado.", false);
+        AddNotice("Conversa reiniciada", "A IA recomeçou com o resumo do atendimento. O histórico acima continua visível.", false);
     }
 
     private void SetBusyUi(bool busy)
     {
-        _stopBtn.IsVisible = busy;   // Enviar continua ativo: o que for escrito agora entra na fila
+        _isTurnRunning = busy;
+        _sendBtn.Classes.Clear();
+        if (busy)
+        {
+            _sendBtn.Classes.Add("danger");
+            _sendBtn.Content = "PARAR";
+            ToolTip.SetTip(_sendBtn, "Interrompe a resposta imediatamente (atalho: Esc)");
+            SetEngineState("Pensando…", Pal.Gold);
+        }
+        else
+        {
+            _sendBtn.Classes.Add("primary");
+            _sendBtn.Content = "Enviar";
+            ToolTip.SetTip(_sendBtn, "Enviar mensagem (Enter)");
+            if (!_engineDead) SetEngineState("IA pronta", Pal.Ok);
+        }
         foreach (var c in _chips.Children.OfType<Button>()) c.IsEnabled = !busy;
-        if (busy) SetEngineState("Pensando…", Pal.Gold);
-        else if (!_engineDead) SetEngineState("IA pronta", Pal.Ok);
     }
 
     // ================= bolhas =================
-    /// <summary>Texto da mensagem do técnico, com senhas escondidas (clique para ver).</summary>
     private static SelectableTextBlock UserText(string text)
     {
-        var tb = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Pal.B("#FFE9B8") };
+        var tb = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Pal.B(Pal.UserBubbleText), LineHeight = 20 };
         var inl = new Avalonia.Controls.Documents.InlineCollection();
         Secrets.AddRun(inl, Secrets.Mark(text));
         tb.Inlines = inl;
@@ -619,82 +805,185 @@ public sealed partial class MainWindow
 
     private void AddUserBubble(string text)
     {
+        int turnIdx = _visibleTurnCounter++;
         var b = new Border
         {
-            Background = Pal.B("#2A2412"), BorderBrush = Pal.B("#5A4616"), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14, 14, 4, 14), Padding = new Thickness(14, 10), MaxWidth = 620,
+            Background = Pal.B(Pal.UserBubbleBg),
+            BorderBrush = Pal.B(Pal.UserBubbleBorder),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14, 14, 4, 14),
+            Padding = new Thickness(14, 10),
+            MaxWidth = 600,
             HorizontalAlignment = HorizontalAlignment.Right,
             Child = UserText(text)
         };
-        _chatPanel.Children.Add(new StackPanel { Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right, Children = { b, BubbleActions(text, true) } }); ScrollEnd();
+        _chatPanel.Children.Add(new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Right, Children = { b, BubbleActions(text, true, turnIdx) } });
+        ScrollEnd();
+    }
+
+    private void ShowUndoBar()
+    {
+        var restoreBtn = new Button { Content = "Restaurar conversa", Classes = { "primary" }, FontSize = 11.5, Padding = new Thickness(10, 4), MinHeight = 0 };
+        restoreBtn.Click += (_, _) =>
+        {
+            if (AppSession.Conversations?.RestoreRewind() == true)
+            {
+                _undoBar.IsVisible = false;
+                ReloadActiveBranchView();
+                SetStatus("Conversa original restaurada.");
+            }
+        };
+        var closeBtn = new Button { Content = "Fechar", Classes = { "subtle" }, FontSize = 11.5, Padding = new Thickness(8, 4), MinHeight = 0 };
+        closeBtn.Click += (_, _) => _undoBar.IsVisible = false;
+
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8 };
+        g.Children.Add(new TextBlock { Text = "Conversa restaurada para esta pergunta.", FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        Grid.SetColumn(restoreBtn, 1);
+        Grid.SetColumn(closeBtn, 2);
+        g.Children.Add(restoreBtn);
+        g.Children.Add(closeBtn);
+
+        _undoBar.Background = Pal.B(Pal.Elevated);
+        _undoBar.BorderBrush = Pal.B(Pal.Gold);
+        _undoBar.Child = g;
+        _undoBar.IsVisible = true;
+    }
+
+    private void ReloadActiveBranchView()
+    {
+        _chatPanel.Children.Clear();
+        _chatPanel.Children.Add(_banner);
+        _chatPanel.Children.Add(_stopBanner);
+        _chatPanel.Children.Add(_undoBar);
+        _visibleTurnCounter = 0;
+
+        var turns = AppSession.Conversations?.ActiveBranch.Turns ?? new List<BranchTurn>();
+        if (turns.Count == 0)
+        {
+            _welcome = BuildWelcome();
+            _chatPanel.Children.Add(_welcome);
+            return;
+        }
+        _welcome = null;
+        string lastUserPrompt = "";
+        foreach (var t in turns)
+        {
+            if (t.Role == "user") { lastUserPrompt = t.Text; AddUserBubble(t.Text); }
+            else if (t.IsLocalAnswer) RenderLocalAnswerBubble(lastUserPrompt, t.Text, t.ToolSummary, offerAnalyzeWithAi: true);
+            else AddAssistantBubble(t.Text, t.SentPayload);
+        }
+        ScrollEnd();
     }
 
     private void BeginLiveBubble()
     {
-        _sb = new StringBuilder(); _stepsDone = 0;
+        _sb = new StringBuilder();
+        _stepsDone = 0;
         _liveActivity = new TextBlock { Text = "Pensando…", Classes = { "muted" }, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
-        _liveSpin = new Spinner { Width = 14, Height = 14, Thickness = 2, VerticalAlignment = VerticalAlignment.Center };
+        _liveSpin = new Spinner { Width = 13, Height = 13, Thickness = 2, VerticalAlignment = VerticalAlignment.Center };
         _liveContent = new ContentControl { Content = null };
 
-        var logoHost = new Grid { Width = 30, Height = 30, VerticalAlignment = VerticalAlignment.Top }; logoHost.Children.Add(new Logo());
+        var logoHost = new Grid { Width = 28, Height = 28, VerticalAlignment = VerticalAlignment.Top };
+        logoHost.Children.Add(new Logo());
         var activity = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _liveSpin, _liveActivity } };
         var card = new Border
         {
-            Background = Pal.B("#10151D"), BorderBrush = Pal.B("#232C3B"), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14, 14, 14, 4), Padding = new Thickness(14, 10), MaxWidth = 760,
+            Background = Pal.B(Pal.AiBubbleBg),
+            BorderBrush = Pal.B(Pal.AiBubbleBorder),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14, 14, 14, 4),
+            Padding = new Thickness(14, 11),
             Child = _liveCardPanel = new StackPanel { Spacing = 8, Children = { activity, BuildLiveLog(), _liveContent } }
         };
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), HorizontalAlignment = HorizontalAlignment.Left };
-        card.Margin = new Thickness(8, 0, 0, 0); Grid.SetColumn(card, 1);
-        row.Children.Add(logoHost); row.Children.Add(card);
-        _chatPanel.Children.Add(row); ScrollEnd();
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), HorizontalAlignment = HorizontalAlignment.Stretch };
+        card.Margin = new Thickness(10, 0, 0, 0);
+        Grid.SetColumn(card, 1);
+        row.Children.Add(logoHost);
+        row.Children.Add(card);
+        _chatPanel.Children.Add(row);
+        ScrollEnd();
 
         StartLiveLog();
         _renderTimer?.Stop();
-        _renderTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(90), DispatcherPriority.Normal, (_, _) =>
+        // Throttle de 40 ms para streaming fluido sem sobrecarregar a UI.
+        _renderTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Normal, (_, _) =>
         {
             if (!_dirty || _sb == null || _liveContent == null) return;
             _dirty = false;
-            _liveContent.Content = MarkdownLite.Build(StripRules(_sb.ToString()));
+            _liveContent.Content = MarkdownLite.Build(StripRules(StripActions(_sb.ToString())));
             ScrollEnd();
         });
         _renderTimer.Start();
     }
 
-    private long _tokSession;   // tokens gastos nesta sessão do app (gerente + subagentes), como o agy informa
+    private long _tokSession;
 
     private void FinishTurn(string? finalText, TokenUsage? usage = null)
     {
         if (usage != null) _tokSession += usage.Total;
+        bool interrupted = finalText == "(interrompido)";
+        string sentPayload = _lastSentPayload;
+
         _ = RefreshQuotaAsync();
         _renderTimer?.Stop();
         StopLiveLog(true);
+
         if (_sb != null && _liveContent != null)
         {
             string text = _sb.Length > 0 ? _sb.ToString() : (finalText ?? "");
             var suggested = ExtractRules(ref text);
-            var tasks = finalText == "(interrompido)" ? new List<(string name, string instr)>() : ExtractTasks(ref text);
+            var proposedActions = interrupted ? new List<ProposedAction>() : ExtractActions(ref text);
+            var tasks = interrupted ? new List<(string name, string instr)>() : ExtractTasks(ref text);
+
+            AppSession.Cost.RecordTurn(
+                _lastTurnEpoch,
+                _lastTurnId,
+                "fast",
+                usage != null ? (int)usage.Input : null,
+                usage != null ? (int)(usage.Output + usage.Thinking) : null,
+                sentPayload,
+                text,
+                interrupted);
+            RefreshCostFooter();
+
             if (tasks.Count > 0 && text.Trim().Length == 0)
-                _liveContent.Content = new TextBlock { Text = "Delegando: " + string.Join(", ", tasks.Select(t => t.name)) + "…", Classes = { "muted" } };
-            else if (text.Trim().Length > 0 && text != "(interrompido)")
             {
-                _liveContent.Content = MarkdownLite.Build(text.TrimEnd());
-                AppSession.Store.Log("ia", PcStore.Trunc(text.Trim(), 500));
-                AppSession.Store.AppendChat("ia", text.TrimEnd());
-                _liveCardPanel?.Children.Add(BubbleActions(text.TrimEnd(), false));
+                _liveContent.Content = new TextBlock { Text = "Delegando: " + string.Join(", ", tasks.Select(t => t.name)) + "…", Classes = { "muted" } };
+            }
+            else if (text.Trim().Length > 0 && !interrupted)
+            {
+                string clean = text.TrimEnd();
+                _liveContent.Content = BuildAssistantBody(clean, sentPayload);
+                AppSession.Store.Log("ia", PcStore.Trunc(clean, 500));
+                AppSession.Store.AppendChat("ia", clean);
+                AppSession.Conversations?.AddTurn(new BranchTurn(Guid.NewGuid().ToString("N")[..12], "ia", clean, DateTime.UtcNow, SentPayload: sentPayload));
+                _liveCardPanel?.Children.Add(BubbleActions(clean, false, sentPayload: sentPayload));
+                foreach (var act in proposedActions) _liveCardPanel?.Children.Add(BuildApprovalCard(act));
                 foreach (var s in suggested) _liveCardPanel?.Children.Add(RuleSuggestion(s));
             }
-            else if (finalText == "(interrompido)") _liveContent.Content = new TextBlock { Text = "Interrompido.", Classes = { "muted" } };
-            if (_liveActivity != null) _liveActivity.Text = _stepsDone > 0 ? $"{_stepsDone} ação(ões) executada(s)" : "Concluído";
+            else if (interrupted)
+            {
+                _liveContent.Content = new TextBlock { Text = "Interrompido.", Classes = { "muted" }, FontSize = 12 };
+            }
+
+            if (_liveActivity != null)
+                _liveActivity.Text = interrupted ? "Interrompido" : _stepsDone > 0 ? $"{_stepsDone} etapa(s) concluída(s)" : "Concluído";
             if (_liveSpin != null) _liveSpin.IsVisible = false;
-            if (usage != null) _liveCardPanel?.Children.Add(new TextBlock { Text = "⚡ " + usage.Label(), Classes = { "muted" }, FontSize = 10.5 });
             if (tasks.Count > 0) DispatchTasks(tasks);
-            if (usage != null && usage.Input >= LongConvInput && !_longOffered && finalText != "(interrompido)") { _longOffered = true; _liveCardPanel?.Children.Add(LongConvCard(usage)); }
+            if (usage != null && usage.Input >= LongConvInput && !_longOffered && !interrupted)
+            {
+                _longOffered = true;
+                _liveCardPanel?.Children.Add(LongConvCard(usage));
+            }
         }
-        _sb = null; _liveContent = null; _liveActivity = null; _liveSpin = null; _turnInFlight = false; _runningCmd = null;
+
+        if (!interrupted) AppSession.Turn.CompleteTurn(_lastTurnEpoch, _lastTurnId);
+        _sb = null; _liveContent = null; _liveActivity = null; _liveSpin = null;
+        _turnInFlight = false; _runningCmd = null;
+        _draftText = ""; _draftAttachments.Clear();
         SetBusyUi(false);
         RefreshQueueUi();
-        SetStatus("Pronto." + (_tokSession > 0 ? $" · {TokenUsage.K(_tokSession)} tokens nesta sessão" : ""));
+        SetStatus(interrupted ? "Cancelado." : "Pronto.");
         ScrollEnd();
     }
 
@@ -703,60 +992,71 @@ public sealed partial class MainWindow
         var c = bad ? Pal.Warn : Pal.Teal;
         var b = new Border
         {
-            Background = Pal.B("#1F1A0E"), BorderBrush = Pal.B(c), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left,
+            Background = Pal.B(bad ? Pal.WarnSoft : Pal.TealSoft),
+            BorderBrush = Pal.B(c),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 10),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Child = new StackPanel
             {
                 Spacing = 3,
                 Children =
                 {
                     new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Foreground = Pal.B(c) },
-                    new SelectableTextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, Foreground = Pal.B("#D9C9A0") }
+                    new SelectableTextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, Foreground = Pal.B(Pal.Text) }
                 }
             }
         };
         if (_welcome != null) { _chatPanel.Children.Remove(_welcome); _welcome = null; }
-        _chatPanel.Children.Add(b); ScrollEnd();
+        _chatPanel.Children.Add(b);
+        ScrollEnd();
     }
 
     private void ShowBanner(string title, string text, Color c, bool withHistory = false, bool resumeButton = false)
     {
         var body = new StackPanel { Spacing = 4 };
         body.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Foreground = Pal.B(c) });
-        body.Children.Add(new TextBlock { Text = text, Classes = { "muted" }, TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(new TextBlock { Text = text, Classes = { "muted" }, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
         var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
         if (resumeButton)
         {
-            var b = new Button { Content = "Continuar de onde paramos", Classes = { "primary" }, Padding = new Thickness(12, 6) };
+            var b = new Button { Content = "Continuar de onde paramos", Classes = { "primary" }, Padding = new Thickness(12, 5), FontSize = 12 };
             b.Click += (_, _) => { _banner.IsVisible = false; _input.Focus(); };
-            var chk = new Button { Content = "Conferir o que foi feito", Classes = { "ghost" }, Padding = new Thickness(12, 6) };
-            ToolTip.SetTip(chk, "Pede à IA para revisar o atendimento anterior (sem alterar nada)");
-            chk.Click += (_, _) => { _banner.IsVisible = false; _ = SendUserAsync("Retome o atendimento deste PC: revise o que foi feito antes, confira se o reparo funcionou e liste o que ainda falta testar. Não altere nada ainda; me diga o que verificou.", "Conferir o que foi feito", false); };
+            var chk = new Button { Content = "Conferir o que foi feito", Classes = { "ghost" }, Padding = new Thickness(12, 5), FontSize = 12 };
+            chk.Click += (_, _) => { _banner.IsVisible = false; _ = SendUserAsync("Retome o atendimento deste PC: revise o que foi feito antes e liste o que falta testar. Não altere nada ainda.", "Conferir o que foi feito", false); };
             btns.Children.Add(b); btns.Children.Add(chk);
         }
         if (withHistory)
         {
-            var h = new Button { Content = "Ver histórico deste PC", Classes = { "ghost" }, Padding = new Thickness(12, 6) };
+            var h = new Button { Content = "Ver histórico", Classes = { "ghost" }, Padding = new Thickness(12, 5), FontSize = 12 };
             h.Click += (_, _) => ShowTab(false);
             btns.Children.Add(h);
         }
         if (btns.Children.Count > 0) body.Children.Add(btns);
-        _banner.Background = Pal.B("#12171F"); _banner.BorderBrush = Pal.B(c); _banner.BorderThickness = new Thickness(1);
-        _banner.CornerRadius = new CornerRadius(12); _banner.Padding = new Thickness(14, 10); _banner.Child = body; _banner.IsVisible = true;
+        _banner.Background = Pal.B(Pal.Elevated);
+        _banner.BorderBrush = Pal.B(c);
+        _banner.BorderThickness = new Thickness(1);
+        _banner.CornerRadius = new CornerRadius(12);
+        _banner.Padding = new Thickness(14, 10);
+        _banner.Child = body;
+        _banner.IsVisible = true;
     }
 
     private void ScrollEnd() => Dispatcher.UIThread.Post(() => _chatScroll.ScrollToEnd(), DispatcherPriority.Background);
 
-    // ================= histórico =================
+    // ================= linha do tempo bruta =================
     private void RefreshRawTimeline()
     {
         _histList.Children.Clear();
-        var s = AppSession.Store.State; var m = AppSession.Machine;
-        _histList.Children.Add(new TextBlock { Text = "Histórico deste PC", FontSize = 18, FontWeight = FontWeight.SemiBold });
+        var s = AppSession.Store.State;
+        var m = AppSession.Machine;
+        _histList.Children.Add(new TextBlock { Text = "Registro técnico completo", FontSize = 18, FontWeight = FontWeight.SemiBold });
         _histList.Children.Add(new TextBlock
         {
-            Classes = { "muted" }, TextWrapping = TextWrapping.Wrap,
-            Text = $"{m.Hostname} ({m.MachineId}) · primeiro atendimento em {s.FirstSeen:dd/MM/yyyy HH:mm} · aberto {s.Runs}x · guardado no pendrive em Dados\\pcs\\{m.MachineId}"
+            Classes = { "muted" },
+            TextWrapping = TextWrapping.Wrap,
+            Text = $"{m.Hostname} ({m.MachineId}) · primeiro atendimento em {s.FirstSeen:dd/MM/yyyy HH:mm} · aberto {s.Runs}x · data\\pcs\\{m.MachineId}"
         });
         var items = AppSession.Store.ReadTimeline();
         items.Reverse();
@@ -765,17 +1065,22 @@ public sealed partial class MainWindow
         {
             var (label, color) = e.Kind switch
             {
-                "inicio" => ("INÍCIO", Pal.Teal), "reboot" => ("REINÍCIO", Pal.Gold), "usuario" => ("VOCÊ", Color.Parse("#FFE9B8")),
-                "acao" => ("AÇÃO", Pal.Teal), "ia" => ("IA", Color.Parse("#B8C2D4")), "fim" => ("FIM", Pal.Muted), _ => ("NOTA", Pal.Muted)
+                "inicio" => ("INÍCIO", Pal.Teal),
+                "reboot" => ("REINÍCIO", Pal.Gold),
+                "usuario" => ("VOCÊ", Pal.Text),
+                "acao" => ("AÇÃO", Pal.Teal),
+                "ia" => ("IA", Pal.Muted),
+                "fim" => ("FIM", Pal.Muted),
+                _ => ("NOTA", Pal.Muted)
             };
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("92,76,*") };
-            row.Children.Add(new TextBlock { Text = e.Ts.ToString("dd/MM HH:mm"), Classes = { "muted", "mono" }, FontSize = 11.5 });
+            row.Children.Add(new TextBlock { Text = e.Ts.ToString("dd/MM HH:mm"), Classes = { "muted", "mono" }, FontSize = 11 });
             var tag = new TextBlock { Text = label, FontSize = 10.5, FontWeight = FontWeight.Bold, Foreground = Pal.B(color), VerticalAlignment = VerticalAlignment.Center };
             var shownText = e.Kind == "ia" ? PcStore.Trunc(System.Text.RegularExpressions.Regex.Replace(e.Text, @"\s*\n\s*", " "), 260) : e.Text;
-            var txt = new SelectableTextBlock { Text = shownText, TextWrapping = TextWrapping.Wrap, FontSize = 12.5 };
+            var txt = new SelectableTextBlock { Text = Secrets.Redact(shownText), TextWrapping = TextWrapping.Wrap, FontSize = 12 };
             Grid.SetColumn(tag, 1); Grid.SetColumn(txt, 2);
             row.Children.Add(tag); row.Children.Add(txt);
-            _histList.Children.Add(new Border { Padding = new Thickness(0, 6), BorderBrush = Pal.B("#1C2432"), BorderThickness = new Thickness(0, 0, 0, 1), Child = row });
+            _histList.Children.Add(new Border { Padding = new Thickness(0, 6), BorderBrush = Pal.B(Pal.Hairline), BorderThickness = new Thickness(0, 0, 0, 1), Child = row });
         }
     }
 }

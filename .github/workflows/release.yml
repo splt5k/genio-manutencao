@@ -31,23 +31,27 @@ jobs:
           if ($h -ne $m.sha512.ToLower()) { throw "SHA-512 do motor não confere" }
           "AGY_VERSION=$($m.version)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      - name: Compilar (motor embutido)
+      - name: Compilar (pasta portable self-contained)
         shell: pwsh
         run: ./build.ps1 -AgyPath "$PWD/agy.exe"
 
-      - name: Empacotar
+      - name: Verificar pacote e SHA-256
         shell: pwsh
         run: |
-          $zip = "GenioManutencao-win-x64.zip"
-          Compress-Archive -Path release/GenioManutencao/GenioManutencao.exe -DestinationPath $zip
-          (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + "  $zip" | Out-File -Encoding ascii "$zip.sha256"
+          if (-not (Test-Path release/GenioManutencao-win-x64.zip)) { throw "ZIP nao encontrado" }
+          if (-not (Test-Path release/GenioManutencao-win-x64.zip.sha256)) { throw "SHA256 nao encontrado" }
+          $expected = ((Get-Content release/GenioManutencao-win-x64.zip.sha256 -Raw) -split '\s+')[0].ToLower()
+          $actual = (Get-FileHash release/GenioManutencao-win-x64.zip -Algorithm SHA256).Hash.ToLower()
+          if ($expected -ne $actual) { throw "SHA256 divergente: $actual != $expected" }
+          Copy-Item release/GenioManutencao-win-x64.zip . -Force
+          Copy-Item release/GenioManutencao-win-x64.zip.sha256 . -Force
 
       - name: Publicar release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           body: |
-            Executável único e portátil, com o motor de IA (agy ${{ env.AGY_VERSION }}) já embutido: extraia, dê dois cliques e aceite o UAC.
+            Pasta 100% portátil self-contained (win-x64, sem single-file), com layout limpo (`GenioManutencao.exe` na raiz e arquivos de runtime isolados em `app\`), motor de IA (agy ${{ env.AGY_VERSION }}), modelo de voz offline e auxiliar elevado sob demanda: extraia e dê dois cliques em GenioManutencao.exe.
           files: |
             GenioManutencao-win-x64.zip
             GenioManutencao-win-x64.zip.sha256

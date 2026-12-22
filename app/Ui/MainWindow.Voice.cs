@@ -7,155 +7,283 @@ using Genio.Services;
 
 namespace Genio.Ui;
 
-/// <summary>Ditado por voz: grava do microfone, transcreve localmente (Whisper embutido no .exe) e põe o texto na caixa para o técnico revisar.</summary>
+/// <summary>
+/// Ditado em tempo real editavel: usa RealtimeDictationSession + LiveTextMerger.
+/// O TextBox permanece sempre editavel durante a gravacao; edicoes manuais no trecho vivo
+/// invalidam resultados em voo para nunca sobrescrever correcoes do tecnico.
+/// </summary>
 public sealed partial class MainWindow
 {
     private Button? _micBtn;
-    private MicRecorder? _rec;
-    private DispatcherTimer? _recTimer;
-    private DateTime _recStart;
+    private RealtimeDictationSession? _dictation;
+    private readonly LiveTextMerger _voiceMerger = new();
+    private string _voiceContextTail = "";
+    private bool _applyingVoiceText;
     private bool _voiceBusy;
+    private bool _voicePulse;
+    private DispatcherTimer? _voicePulseTimer;
+    private DateTime _recStart;
     private const int MaxRecSeconds = 120;
 
-    // Ícones vetoriais (os emojis saem desalinhados e mudam de aparência entre PCs)
     private static Control MicIcon(IBrush color) => new Avalonia.Controls.Shapes.Path
     {
         Data = Geometry.Parse("M12,14 A3,3 0 0 0 15,11 L15,6 A3,3 0 0 0 9,6 L9,11 A3,3 0 0 0 12,14 Z M18,11 A6,6 0 0 1 6,11 M12,17 L12,21 M8.5,21 L15.5,21"),
-        Stroke = color, StrokeThickness = 1.8, StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round, Stretch = Stretch.Uniform, Width = 18, Height = 18
+        Stroke = color,
+        StrokeThickness = 1.8,
+        StrokeLineCap = PenLineCap.Round,
+        StrokeJoin = PenLineJoin.Round,
+        Stretch = Stretch.Uniform,
+        Width = 17,
+        Height = 17
     };
-    private static Control StopIcon() => new Border { Width = 13, Height = 13, CornerRadius = new CornerRadius(3), Background = Pal.B(Pal.Bad) };
+
+    private static Control StopMicIcon() => new Border
+    {
+        Width = 11,
+        Height = 11,
+        CornerRadius = new CornerRadius(2.5),
+        Background = Pal.B(Pal.Bad)
+    };
 
     private Button BuildMicButton()
     {
-        _micBtn = new Button { Content = MicIcon(Pal.B("#E7ECF3")), Classes = { "ghost" }, Margin = new Thickness(10, 0, 0, 0), Width = 46, VerticalAlignment = VerticalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
-        ToolTip.SetTip(_micBtn, "Falar em vez de digitar: clique, fale e clique de novo. A conversão em texto é feita neste PC, sem gastar a cota da IA.");
-        Avalonia.Automation.AutomationProperties.SetName(_micBtn, "Falar (ditado por voz)");
+        _micBtn = new Button
+        {
+            Content = MicIcon(Pal.B(Pal.Text)),
+            Classes = { "subtle" },
+            Width = 38,
+            Height = 38,
+            CornerRadius = new CornerRadius(9),
+            VerticalAlignment = VerticalAlignment.Bottom,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(_micBtn, "Ditado ao vivo: fale e corrija qualquer palavra na caixa enquanto grava (local, 0 tokens).");
+        Avalonia.Automation.AutomationProperties.SetName(_micBtn, "Falar (ditado ao vivo)");
         _micBtn.Click += async (_, _) => await ToggleMicAsync();
         return _micBtn;
     }
 
-    private void MicIdle() { _micBtn!.IsEnabled = true; _micBtn.Content = MicIcon(Pal.B("#E7ECF3")); }
-
-    // Ditado ao vivo: a cada ~2 s o trecho gravado é convertido e o texto aparece na caixa enquanto o técnico fala.
-    private string _voiceBase = "", _voiceDone = "";
-    private int _voiceOffset;
-    private CancellationTokenSource? _liveCts;
-    private Task? _liveTask;
-
-    private static string Join(params string[] parts) => string.Join(" ", parts.Where(p => p.Length > 0).Select(p => p.Trim()));
-
-    private void ShowVoiceText(string partial)
+    private void UpdateVoiceContextTail()
     {
-        _input.Text = Join(_voiceBase, _voiceDone, partial);
-        _input.CaretIndex = _input.Text.Length;
+        string text = _input.Text ?? "";
+        int len = Math.Clamp(_voiceMerger.LiveStart, 0, text.Length);
+        if (len <= 0)
+        {
+            Volatile.Write(ref _voiceContextTail, "");
+            return;
+        }
+        int start = Math.Max(0, len - 140);
+        Volatile.Write(ref _voiceContextTail, text.Substring(start, len - start));
     }
 
-    private async Task LiveLoopAsync(MicRecorder rec, CancellationToken ct)
+    private void SetupVoiceTextSync()
     {
-        while (!ct.IsCancellationRequested)
+        _input.TextChanged += (_, _) =>
         {
-            try { await Task.Delay(1800, ct); } catch (OperationCanceledException) { return; }
-            try
+            if (_applyingVoiceText || _dictation?.IsActive != true) return;
+            bool correctedLive = _voiceMerger.OnUserEdited(_input.Text ?? "", _input.CaretIndex);
+            UpdateVoiceContextTail();
+            if (correctedLive)
             {
-                var win = rec.Snapshot(_voiceOffset);
-                if (win.Length < 24000 || Transcriber.Peak(win) < 0.01f) continue;   // menos de 1,5 s ou silêncio
-                string txt = await Transcriber.RunAsync(win);
-                if (ct.IsCancellationRequested) return;
-                if (win.Length > 16000 * 20)
-                {
-                    // trecho longo: fecha o que já foi dito, cortando no ponto mais silencioso dos últimos segundos (não no meio de uma palavra)
-                    int cut = QuietestPoint(win, win.Length - 16000 * 8, win.Length - 16000);
-                    string fin = await Transcriber.RunAsync(win[..cut]);
-                    if (ct.IsCancellationRequested) return;
-                    _voiceDone = Join(_voiceDone, fin); _voiceOffset += cut;
-                    txt = await Transcriber.RunAsync(win[cut..]);
-                    if (ct.IsCancellationRequested) return;
-                }
-                string p = txt;
-                await Dispatcher.UIThread.InvokeAsync(() => ShowVoiceText(p));
+                _dictation.NotifyUserCorrectedLiveSpan();
             }
-            catch (Exception ex) { Paths.Log("voz ao vivo: " + ex.Message); }
+        };
+    }
+
+    private void RefreshMicVisuals()
+    {
+        if (_micBtn == null) return;
+        if (_dictation?.IsActive == true)
+        {
+            _micBtn.Content = StopMicIcon();
+            _micBtn.BorderThickness = new Thickness(1);
+            _micBtn.BorderBrush = Pal.B(_voicePulse ? Pal.Bad : Pal.Gold);
+            _micBtn.Background = Pal.B(_voicePulse ? Pal.BadSoft : Pal.AccentSoft);
+        }
+        else
+        {
+            _micBtn.Content = MicIcon(Pal.B(Pal.Text));
+            _micBtn.BorderThickness = new Thickness(0);
+            _micBtn.Background = Brushes.Transparent;
         }
     }
 
-    private static int QuietestPoint(float[] s, int from, int to)
+    private void MicIdle()
     {
-        int best = to; double bestE = double.MaxValue;
-        for (int i = from; i + 1600 <= to; i += 800)
+        _voicePulseTimer?.Stop();
+        _voicePulse = false;
+        if (_micBtn != null)
         {
-            double e = 0; for (int k = 0; k < 1600; k++) e += s[i + k] * s[i + k];
-            if (e < bestE) { bestE = e; best = i + 800; }
+            _micBtn.IsEnabled = true;
+            RefreshMicVisuals();
         }
-        return best;
+        RefreshComposerVisuals();
+    }
+
+    private void ApplyVoiceFragment(string fragment, bool commit)
+    {
+        if (_dictation == null) return;
+        var current = _input.Text ?? "";
+        var (text, caret, selStart, selEnd) = _voiceMerger.ApplyVoiceUpdate(
+            current,
+            _input.CaretIndex,
+            _input.SelectionStart,
+            _input.SelectionEnd,
+            fragment,
+            commit);
+        UpdateVoiceContextTail();
+
+        _applyingVoiceText = true;
+        try
+        {
+            _input.Text = text;
+            _input.SelectionStart = selStart;
+            _input.SelectionEnd = selEnd;
+            _input.CaretIndex = caret;
+        }
+        finally
+        {
+            _applyingVoiceText = false;
+        }
     }
 
     private async Task ToggleMicAsync()
     {
         if (_voiceBusy) return;
-        if (_rec != null) { await StopAndTranscribeAsync(); return; }
+        if (_dictation != null)
+        {
+            await StopVoiceForSendAsync(fromUserStop: true);
+            return;
+        }
 
-        if (!MicRecorder.HasDevice) { SetStatus("Nenhum microfone encontrado neste PC."); return; }
+        if (!MicRecorder.HasDevice)
+        {
+            SetStatus("Nenhum microfone encontrado neste PC.");
+            return;
+        }
+
         _voiceBusy = true;
         try
         {
             SetStatus("Preparando o reconhecimento de voz…", true);
-            if (!await VoiceAssets.EnsureAsync(new Progress<string>(m => SetStatus(m, true)))) { SetStatus("Este build não traz o reconhecimento de voz."); return; }
-        }
-        catch (Exception ex) { Paths.Log("voz: " + ex.Message); SetStatus("Não consegui preparar a voz: " + ex.Message); return; }
-        finally { _voiceBusy = false; }
-
-        try
-        {
-            _rec = new MicRecorder(); _rec.Start();
+            if (!await VoiceAssets.EnsureAsync(new Progress<string>(m => SetStatus(m, true))))
+            {
+                SetStatus("Este build não traz o reconhecimento de voz.");
+                return;
+            }
         }
         catch (Exception ex)
         {
-            _rec?.Dispose(); _rec = null;
-            Paths.Log("mic: " + ex.Message);
-            SetStatus("Não consegui usar o microfone. Confira em Configurações > Privacidade > Microfone se o acesso está liberado.");
+            Paths.Log("voz: " + ex.Message);
+            SetStatus("Não consegui preparar a voz: " + ex.Message);
             return;
         }
-        _recStart = DateTime.Now;
-        _voiceBase = (_input.Text ?? "").Trim(); _voiceDone = ""; _voiceOffset = 0;
-        _input.IsReadOnly = true;   // o texto vai aparecendo; para corrigir, pare a gravação
-        _micBtn!.Content = StopIcon();
-        _liveCts = new CancellationTokenSource();
-        _liveTask = Task.Run(() => LiveLoopAsync(_rec, _liveCts.Token));
-        _recTimer?.Stop();
-        _recTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Normal, async (_, _) =>
+        finally
         {
-            int s = (int)(DateTime.Now - _recStart).TotalSeconds;
-            SetStatus($"Gravando… {s / 60}:{s % 60:00}  (clique no quadrado para parar e corrigir)", true);
-            if (s >= MaxRecSeconds) await StopAndTranscribeAsync();
-        });
-        _recTimer.Start();
-        SetStatus("Gravando… fale agora. O texto aparece na caixa; clique no quadrado vermelho para parar e corrigir.", true);
-    }
+            _voiceBusy = false;
+        }
 
-    private async Task StopAndTranscribeAsync()
-    {
-        if (_rec == null || _voiceBusy) return;
-        _voiceBusy = true;
-        _recTimer?.Stop();
-        var rec = _rec; _rec = null;
-        _micBtn!.IsEnabled = false; _micBtn.Content = new TextBlock { Text = "…", FontSize = 16 };
-        SetStatus("Finalizando o texto…", true);
-        string tail = "";
+        var session = new RealtimeDictationSession(() => Volatile.Read(ref _voiceContextTail));
+        session.FragmentUpdated += (fragment, commit) =>
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!ReferenceEquals(_dictation, session)) return;
+                ApplyVoiceFragment(fragment, commit);
+            });
+
         try
         {
-            _liveCts?.Cancel();
-            try { if (_liveTask != null) await _liveTask; } catch { }
-            var samples = await Task.Run(() => rec.Stop());
-            rec.Dispose();
-            var rest = _voiceOffset < samples.Length ? samples[_voiceOffset..] : Array.Empty<float>();
-            if (rest.Length >= 8000 && Transcriber.Peak(rest) >= 0.01f) tail = await Task.Run(() => Transcriber.RunAsync(rest));
+            _voiceMerger.Reset(_input.Text ?? "");
+            UpdateVoiceContextTail();
+            _dictation = session;
+            session.Start();
         }
-        catch (Exception ex) { Paths.Log("voz: " + ex.Message); SetStatus("Não consegui converter a fala: " + ex.Message); }
-        finally { _input.IsReadOnly = false; MicIdle(); _voiceBusy = false; }
+        catch (Exception ex)
+        {
+            _dictation = null;
+            session.Dispose();
+            Paths.Log("mic: " + ex.Message);
+            SetStatus("Não consegui usar o microfone. Confira em Configurações > Privacidade > Microfone.");
+            MicIdle();
+            return;
+        }
 
-        ShowVoiceText(tail);
-        _input.Focus(); _input.CaretIndex = (_input.Text ?? "").Length;
-        bool said = _voiceDone.Length > 0 || tail.Length > 0;
-        SetStatus(said ? "Texto da fala inserido. Revise, corrija se precisar e envie. Clique no microfone para continuar falando." : "Não captei nada. Tente falar mais perto do microfone.");
+        // Mantem a caixa sempre editavel durante o ditado.
+        _input.IsReadOnly = false;
+        _recStart = DateTime.Now;
+        RefreshMicVisuals();
+        RefreshComposerVisuals();
+
+        _voicePulseTimer?.Stop();
+        _voicePulseTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(550), DispatcherPriority.Normal, async (_, _) =>
+        {
+            _voicePulse = !_voicePulse;
+            RefreshMicVisuals();
+            RefreshComposerVisuals();
+            int s = (int)(DateTime.Now - _recStart).TotalSeconds;
+            if (s >= MaxRecSeconds)
+                await StopVoiceForSendAsync(fromUserStop: true);
+        });
+        _voicePulseTimer.Start();
+        SetStatus("Ditado ao vivo - fale e corrija qualquer palavra na caixa", true);
+    }
+
+    private void CancelVoiceImmediate()
+    {
+        var session = _dictation;
+        _dictation = null;
+        Volatile.Write(ref _voiceContextTail, "");
+        if (session != null)
+        {
+            try { session.CancelImmediate(); } catch { }
+            try { session.Dispose(); } catch { }
+        }
+        _input.IsReadOnly = false;
+        MicIdle();
+        SetStatus("Ditado cancelado.");
+    }
+
+    private async Task StopVoiceForSendAsync(bool fromUserStop = false)
+    {
+        var session = _dictation;
+        if (session == null || _voiceBusy) return;
+        _voiceBusy = true;
+        _voicePulseTimer?.Stop();
+        if (_micBtn != null)
+        {
+            _micBtn.IsEnabled = false;
+            _micBtn.Content = new TextBlock { Text = "…", FontSize = 14 };
+        }
+        SetStatus("Finalizando o ditado…", true);
+        try
+        {
+            string tail = await session.StopAsync();
+            // Desvincula _dictation antes de aplicar o tail final para impedir duplicacao com FragmentUpdated ja postado
+            _dictation = null;
+            if (!string.IsNullOrEmpty(tail))
+                ApplyVoiceFragment(tail, commit: true);
+        }
+        catch (Exception ex)
+        {
+            Paths.Log("voz stop: " + ex.Message);
+            SetStatus("Não consegui concluir o ditado: " + ex.Message);
+        }
+        finally
+        {
+            _dictation = null;
+            Volatile.Write(ref _voiceContextTail, "");
+            try { session.Dispose(); } catch { }
+            _input.IsReadOnly = false;
+            MicIdle();
+            _voiceBusy = false;
+        }
+
+        if (fromUserStop)
+        {
+            _input.Focus();
+            _input.CaretIndex = (_input.Text ?? "").Length;
+            SetStatus("Ditado finalizado. Revise o texto na caixa e envie.");
+        }
     }
 }

@@ -74,7 +74,7 @@ public static class ChatExport
           .Append("code{font-family:Consolas,monospace;background:#e7ecf2;padding:0 4px;border-radius:3px}pre{background:#0f1520;color:#d7f3ef;padding:10px;border-radius:6px;white-space:pre-wrap;word-break:break-word}pre code{background:none;padding:0;color:inherit}")
           .Append("table{border-collapse:collapse;margin:8px 0;width:100%}th,td{border:1px solid #c9d2de;padding:5px 8px;text-align:left;vertical-align:top}th{background:#e3e9f1}")
           .Append("h3,h4{margin:10px 0 4px}ul,ol{margin:4px 0 4px 20px;padding:0}hr{border:0;border-top:1px solid #ccd}")
-          .Append("</style></head><body><h1>Gênio da Manutenção — atendimento</h1><div class=\"meta\">")
+          .Append("</style></head><body><h1>Gênio da Manutenção - atendimento</h1><div class=\"meta\">")
           .Append(E(host)).Append(" · ").Append(E(machineId)).Append(" · exportado em ").Append(DateTime.Now.ToString("dd/MM/yyyy HH:mm")).Append("</div>");
         foreach (var m in chat)
         {

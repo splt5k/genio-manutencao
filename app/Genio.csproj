@@ -11,17 +11,18 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
-    <PublishSingleFile>true</PublishSingleFile>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishSingleFile>false</PublishSingleFile>
     <DebugType>none</DebugType>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>2.2.0</Version>
+    <Version>3.0.0</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <TieredPGO>false</TieredPGO>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
-    <ApplicationManifest Condition="'$(Configuration)' == 'Release'">app.manifest</ApplicationManifest>
-    <ApplicationManifest Condition="'$(Configuration)' != 'Release'">app.dev.manifest</ApplicationManifest>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(HelperSha256)' != ''">
+    <DefineConstants>$(DefineConstants);HAS_HELPER_HASH</DefineConstants>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
@@ -47,24 +48,24 @@
     <AvaloniaResource Include="Assets\**" />
   </ItemGroup>
 
-
-  <!-- Motor (agy) comprimido, gerado por tools\Pack (build.ps1). Embutido so quando existir. -->
-  <ItemGroup Condition="Exists('motor\agy.br')">
-    <EmbeddedResource Include="motor\agy.br" LogicalName="motor.agy.br" />
-    <EmbeddedResource Include="motor\agy.sha256" LogicalName="motor.agy.sha256" />
-  </ItemGroup>
-
-
-  <!-- Voz portatil: DLLs nativas do Whisper e o modelo embutidos no .exe; extraidos para Dados\voz no 1o uso do microfone. -->
-  <PropertyGroup>
-    <WhisperRuntimeVer>1.9.1</WhisperRuntimeVer>
-  </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="$(NuGetPackageRoot)whisper.net.runtime/$(WhisperRuntimeVer)/build/win-x64/*.dll" LogicalName="voz.native.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="$(NuGetPackageRoot)whisper.net.runtime.vulkan/$(WhisperRuntimeVer)/build/win-x64/*.dll" LogicalName="voz.native.vulkan.%(Filename)%(Extension)" />
+    <Compile Remove="Helper\**" />
+    <None Remove="Helper\**" />
+    <EmbeddedResource Remove="Helper\**" />
   </ItemGroup>
-  <ItemGroup Condition="Exists('voz\modelo.bin')">
-    <EmbeddedResource Include="voz\modelo.bin" LogicalName="voz.modelo" />
-  </ItemGroup>
+
+  <Target Name="GenerateHelperHash" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_HelperHashFile>$(IntermediateOutputPath)HelperHash.g.cs</_HelperHashFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <_HelperHashLine Include="namespace Genio.Generated { internal static class HelperBuildInfo { public const string Sha256 = &quot;$(HelperSha256)&quot;%3B } }" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_HelperHashFile)" Lines="@(_HelperHashLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(_HelperHashFile)" />
+      <FileWrites Include="$(_HelperHashFile)" />
+    </ItemGroup>
+  </Target>
 </Project>
 

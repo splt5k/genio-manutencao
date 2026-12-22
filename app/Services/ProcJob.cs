@@ -9,10 +9,17 @@ namespace Genio.Services;
 /// </summary>
 public sealed class ProcJob : IDisposable
 {
+    private const int JobObjectBasicProcessIdList = 3;
+    private const int JobObjectExtendedLimitInformation = 9;
+    private const uint JobObjectLimitKillOnJobClose = 0x2000;
+    private const int ErrorMoreData = 234;
+
+    private readonly object _sync = new();
     private IntPtr _h;
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateJobObject(IntPtr attrs, string? name);
     [DllImport("kernel32.dll")] private static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool QueryInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint size, out uint returnLength);
     [DllImport("kernel32.dll")] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll")] private static extern bool TerminateJobObject(IntPtr job, uint exitCode);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
@@ -30,6 +37,8 @@ public sealed class ProcJob : IDisposable
         public BasicLimit Basic; public IoCounters Io; public UIntPtr ProcessMemory, JobMemory, PeakProcess, PeakJob;
     }
 
+    public bool HasActiveProcesses => ActiveProcessCount() > 0;
+
     public static ProcJob? Create()
     {
         try
@@ -37,13 +46,13 @@ public sealed class ProcJob : IDisposable
             var h = CreateJobObject(IntPtr.Zero, null);
             if (h == IntPtr.Zero) return null;
             var info = new ExtendedLimit();
-            info.Basic.LimitFlags = 0x2000;   // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            info.Basic.LimitFlags = JobObjectLimitKillOnJobClose;
             int size = Marshal.SizeOf<ExtendedLimit>();
             IntPtr p = Marshal.AllocHGlobal(size);
             try
             {
                 Marshal.StructureToPtr(info, p, false);
-                if (!SetInformationJobObject(h, 9 /*ExtendedLimitInformation*/, p, (uint)size)) { CloseHandle(h); return null; }
+                if (!SetInformationJobObject(h, JobObjectExtendedLimitInformation, p, (uint)size)) { CloseHandle(h); return null; }
             }
             finally { Marshal.FreeHGlobal(p); }
             return new ProcJob { _h = h };
@@ -53,12 +62,60 @@ public sealed class ProcJob : IDisposable
 
     public bool Assign(Process proc)
     {
-        try { return _h != IntPtr.Zero && AssignProcessToJobObject(_h, proc.Handle); }
-        catch (Exception ex) { Paths.Log("job assign: " + ex.Message); return false; }
+        if (proc == null) return false;
+        lock (_sync)
+        {
+            if (_h == IntPtr.Zero) return false;
+            try { return AssignProcessToJobObject(_h, proc.Handle); }
+            catch (Exception ex) { Paths.Log("job assign: " + ex.Message); return false; }
+        }
+    }
+
+    /// <summary>Retorna a quantidade de processos ativos associados ao job.</summary>
+    public int ActiveProcessCount()
+    {
+        lock (_sync)
+        {
+            if (_h == IntPtr.Zero) return 0;
+            // Layout de JOBOBJECT_BASIC_PROCESS_ID_LIST:
+            // uint NumberOfAssignedProcesses (0), uint NumberOfProcessIdsInList (4), nuint[] ProcessIdList (8).
+            int size = 8 + (IntPtr.Size * 128);
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.WriteInt32(buffer, 0, 0);
+                Marshal.WriteInt32(buffer, 4, 0);
+                bool ok = QueryInformationJobObject(_h, JobObjectBasicProcessIdList, buffer, (uint)size, out _);
+                if (!ok && Marshal.GetLastWin32Error() != ErrorMoreData) return 0;
+                int assigned = Marshal.ReadInt32(buffer, 0);
+                return assigned < 0 ? 0 : assigned;
+            }
+            catch (Exception ex)
+            {
+                Paths.Log("job query: " + ex.Message);
+                return 0;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
     }
 
     /// <summary>Mata todos os processos do job (o motor e tudo que ele iniciou).</summary>
-    public void Terminate() { if (_h != IntPtr.Zero) TerminateJobObject(_h, 1); }
+    public void Terminate()
+    {
+        lock (_sync)
+        {
+            if (_h != IntPtr.Zero) TerminateJobObject(_h, 1);
+        }
+    }
 
-    public void Dispose() { if (_h != IntPtr.Zero) { CloseHandle(_h); _h = IntPtr.Zero; } }
+    public void Dispose()
+    {
+        lock (_sync)
+        {
+            if (_h != IntPtr.Zero) { CloseHandle(_h); _h = IntPtr.Zero; }
+        }
+    }
 }

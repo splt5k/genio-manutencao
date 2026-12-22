@@ -8,23 +8,31 @@ using Genio.Services;
 
 namespace Genio.Ui;
 
-// Cota da conta, escolha de modelo/esforço e diálogo "Conta e segurança".
+// Cota da conta, escolha de modelo/esforco, rodape de custo/tokens e dialogo "Conta e seguranca".
 public sealed partial class MainWindow
 {
-    // ---------- cota ----------
-    private readonly StackPanel _quotaPanel = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _quotaPanel = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _costFooter = new() { Classes = { "muted" }, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
     private List<QuotaGroup>? _quota;
     private DispatcherTimer? _infoTimer;
     private bool _quotaBusy;
 
+    private void RefreshCostFooter()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            _costFooter.Text = AppSession.Cost.FormatFooter();
+        });
+    }
+
     private Control BuildQuotaCard()
     {
-        _quotaPanel.Children.Add(new TextBlock { Text = "Cota: consultando…", Classes = { "muted" }, FontSize = 12 });
+        _quotaPanel.Children.Add(new TextBlock { Text = "Cota: …", Classes = { "muted" }, FontSize = 11.5 });
         return _quotaPanel;
     }
 
     private static string ShortGroup(string name) =>
-        name.StartsWith("Gemini", StringComparison.OrdinalIgnoreCase) ? "Gemini" : name.Replace(" models", "").Replace("Claude and GPT", "Claude e GPT");
+        name.StartsWith("Gemini", StringComparison.OrdinalIgnoreCase) ? "Gemini" : name.Replace(" models", "").Replace("Claude and GPT", "Claude/GPT");
 
     private static Color QuotaColor(double pct) => pct >= 40 ? Pal.Teal : pct >= 15 ? Pal.Warn : Pal.Bad;
 
@@ -37,7 +45,11 @@ public sealed partial class MainWindow
             var q = await AgyInfo.UsageAsync();
             if (q == null)
             {
-                if (_quota == null) { _quotaPanel.Children.Clear(); _quotaPanel.Children.Add(new TextBlock { Text = "Cota indisponível (sem sessão ou rede)", Classes = { "muted" }, FontSize = 12 }); }
+                if (_quota == null)
+                {
+                    _quotaPanel.Children.Clear();
+                    _quotaPanel.Children.Add(new TextBlock { Text = "Cota indisponível", Classes = { "muted" }, FontSize = 11.5 });
+                }
                 return;
             }
             _quota = q;
@@ -48,23 +60,28 @@ public sealed partial class MainWindow
                 var fiveH = g.Buckets.FirstOrDefault(b => b.Window == "5h");
                 double pct = Math.Round((weekly?.Remaining ?? 0) * 100);
                 string sub = pct <= 0 ? "Esgotada · " + AgyInfo.ResetText(weekly?.Reset) : AgyInfo.ResetText(weekly?.Reset);
-                if (fiveH != null && !fiveH.Disabled) sub += $" · janela de 5 h: {Math.Round(fiveH.Remaining * 100):0}%";
+                if (fiveH != null && !fiveH.Disabled) sub += $" · 5 h: {Math.Round(fiveH.Remaining * 100):0}%";
                 var col = Pal.B(QuotaColor(pct));
                 var pill = new Border
                 {
-                    CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4), Background = Pal.B("#151B26"), BorderBrush = Pal.B("#2A3345"), BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(7, 2),
+                    Background = Pal.B(Pal.Elevated),
+                    BorderBrush = Pal.B(Pal.Border),
+                    BorderThickness = new Thickness(1),
                     Child = new StackPanel
                     {
-                        Orientation = Orientation.Horizontal, Spacing = 6,
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 5,
                         Children =
                         {
-                            new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = col, VerticalAlignment = VerticalAlignment.Center },
-                            new TextBlock { Text = ShortGroup(g.Name), FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
-                            new TextBlock { Text = $"{pct:0}%", Foreground = col, FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }
+                            new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = col, VerticalAlignment = VerticalAlignment.Center },
+                            new TextBlock { Text = ShortGroup(g.Name), FontSize = 11, VerticalAlignment = VerticalAlignment.Center },
+                            new TextBlock { Text = $"{pct:0}%", Foreground = col, FontSize = 11, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }
                         }
                     }
                 };
-                ToolTip.SetTip(pill, $"Cota da conta · {ShortGroup(g.Name)}: {pct:0}% restante na semana. {sub.Trim(' ', '·')}");
+                ToolTip.SetTip(pill, $"Cota da conta · {ShortGroup(g.Name)}: {pct:0}% na semana. {sub.Trim(' ', '·')}");
                 _quotaPanel.Children.Add(pill);
             }
         }
@@ -82,14 +99,13 @@ public sealed partial class MainWindow
         _infoTimer.Start();
     }
 
-    // ---------- modelo e esforço ----------
+    // ---------- modelo e esforco ----------
     private sealed record ModelGroup(string BaseId, string Label, List<(string eff, string id)> Efforts);
-    private readonly ComboBox _cbModel = new() { MinWidth = 200, IsEnabled = false };
-    private readonly ComboBox _cbEffort = new() { MinWidth = 120, IsEnabled = false };
+    private readonly ComboBox _cbModel = new() { MinWidth = 170, FontSize = 11.5, Padding = new Thickness(8, 3), IsEnabled = false };
+    private readonly ComboBox _cbEffort = new() { MinWidth = 100, FontSize = 11.5, Padding = new Thickness(8, 3), IsEnabled = false };
+    private readonly ComboBox _cbSub = new() { MinWidth = 120, FontSize = 11.5, Padding = new Thickness(8, 3), IsEnabled = false };
     private readonly List<ModelGroup> _groups = new();
     private bool _modelInit;
-
-    private readonly ComboBox _cbSub = new() { MinWidth = 150, IsEnabled = false };
 
     private void FillSubCombo()
     {
@@ -105,14 +121,16 @@ public sealed partial class MainWindow
     private void OnSubChanged()
     {
         if (_modelInit) return;
-        int i = _cbSub.SelectedIndex; string id = "";
-        if (i > 0 && i <= _groups.Count) { var g = _groups[i - 1]; id = g.Efforts.Count > 0 ? g.Efforts[0].id : g.BaseId; }   // menor esforço: coleta não precisa raciocinar muito
+        int i = _cbSub.SelectedIndex;
+        string id = "";
+        if (i > 0 && i <= _groups.Count) { var g = _groups[i - 1]; id = g.Efforts.Count > 0 ? g.Efforts[0].id : g.BaseId; }
         var st = AppSession.Store.State;
         if (id == st.SubModel) return;
-        st.SubModel = id; AppSession.Store.Save();
+        st.SubModel = id;
+        AppSession.Store.Save();
         AppSession.Store.Log("nota", id.Length == 0 ? "Subagentes desligados." : $"Subagentes ligados com o modelo {id}.");
         if (_contextSent) _subNote = Prompts.SubagentNote(id.Length > 0);
-        SetStatus(id.Length == 0 ? "Subagentes desligados." : "Subagentes ligados: a IA pode delegar levantamentos de leitura em paralelo.");
+        SetStatus(id.Length == 0 ? "Subagentes desligados." : "Subagentes ligados.");
     }
 
     private Control BuildModelBar()
@@ -120,24 +138,40 @@ public sealed partial class MainWindow
         _cbModel.SelectionChanged += (_, _) => OnModelBaseChanged();
         _cbEffort.SelectionChanged += (_, _) => _ = ApplyModelSelectionAsync();
         _cbSub.SelectionChanged += (_, _) => OnSubChanged();
-        ToolTip.SetTip(_cbSub, "Subagentes: a IA principal delega levantamentos de leitura (rede, disco, eventos…) a este modelo, em paralelo, enquanto você continua conversando. Só leitura; o gerente confere o resultado.");
-        Avalonia.Automation.AutomationProperties.SetName(_cbSub, "Modelo dos subagentes");
-        ToolTip.SetTip(_cbModel, "Modelo de IA usado nesta conversa. Trocar reinicia o motor mantendo a conversa.");
-        ToolTip.SetTip(_cbEffort, "Esforço de raciocínio: mais alto = mais lento e mais cota.");
+        ToolTip.SetTip(_cbModel, "Modelo de IA usado nesta conversa.");
+        ToolTip.SetTip(_cbEffort, "Esforço de raciocínio.");
+        ToolTip.SetTip(_cbSub, "Subagentes de coleta paralelos (somente leitura).");
         Avalonia.Automation.AutomationProperties.SetName(_cbModel, "Modelo de IA");
         Avalonia.Automation.AutomationProperties.SetName(_cbEffort, "Esforço de raciocínio");
+        Avalonia.Automation.AutomationProperties.SetName(_cbSub, "Modelo dos subagentes");
+
+        _costFooter.Text = AppSession.Cost.FormatFooter();
+
         var bar = new WrapPanel
         {
             Orientation = Orientation.Horizontal,
             Children =
             {
-                new TextBlock { Text = "Modelo", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, _cbModel,
-                new TextBlock { Text = "Esforço", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, _cbEffort,
-                new TextBlock { Text = "Subagentes", Classes = { "muted" }, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, _cbSub,
-                new Border { Width = 1, Height = 18, Background = Pal.B("#2A3345"), VerticalAlignment = VerticalAlignment.Center }, BuildQuotaCard()
+                new TextBlock { Text = "Modelo", Classes = { "muted" }, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center }, _cbModel,
+                new TextBlock { Text = "Esforço", Classes = { "muted" }, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center }, _cbEffort,
+                new TextBlock { Text = "Subagentes", Classes = { "muted" }, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center }, _cbSub,
+                BuildQuotaCard(),
+                _costFooter
             }
         };
-        foreach (var c in bar.Children) c.Margin = new Thickness(0, 2, 8, 2);   // espaçamento que quebra linha em janela estreita
+        if (Paths.IsReadOnly)
+        {
+            bar.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 1),
+                Background = Pal.B(Pal.WarnSoft),
+                BorderBrush = Pal.B(Pal.Warn),
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock { Text = "Somente leitura", FontSize = 10.5, FontWeight = FontWeight.SemiBold, Foreground = Pal.B(Pal.Warn) }
+            });
+        }
+        foreach (var c in bar.Children) c.Margin = new Thickness(0, 1, 8, 1);
         return bar;
     }
 
@@ -159,7 +193,7 @@ public sealed partial class MainWindow
         foreach (var g in _groups) g.Efforts.Sort((a, b) => Array.IndexOf(order, a.eff).CompareTo(Array.IndexOf(order, b.eff)));
 
         _modelInit = true;
-        var names = new List<string> { "Automático (padrão do agy)" };
+        var names = new List<string> { "Automático" };
         names.AddRange(_groups.Select(g => g.Label));
         _cbModel.ItemsSource = names;
         string cur = AppSession.Store.State.Model;
@@ -176,13 +210,17 @@ public sealed partial class MainWindow
     {
         if (g == null || g.Efforts.Count == 0)
         {
-            _cbEffort.ItemsSource = new[] { "Padrão" }; _cbEffort.SelectedIndex = 0; _cbEffort.IsEnabled = false; return;
+            _cbEffort.ItemsSource = new[] { "Padrão" };
+            _cbEffort.SelectedIndex = 0;
+            _cbEffort.IsEnabled = false;
+            return;
         }
         _cbEffort.ItemsSource = g.Efforts.Select(e => AgyInfo.EffortLabel(e.eff)).ToList();
         int idx = g.Efforts.FindIndex(e => e.eff == preferred);
         if (idx < 0) idx = g.Efforts.FindIndex(e => e.eff == "high");
         if (idx < 0) idx = 0;
-        _cbEffort.SelectedIndex = idx; _cbEffort.IsEnabled = true;
+        _cbEffort.SelectedIndex = idx;
+        _cbEffort.IsEnabled = true;
     }
 
     private void OnModelBaseChanged()
@@ -216,39 +254,33 @@ public sealed partial class MainWindow
             SetStatus("Aguarde a resposta atual terminar para trocar de modelo.");
             _modelInit = true; await LoadModelsAsync(); _modelInit = false; return;
         }
-        st.Model = id; AppSession.Store.Save();
+        st.Model = id;
+        AppSession.Store.Save();
         string label = id.Length == 0 ? "automático" : id;
         AppSession.Store.Log("nota", $"Modelo alterado para {label}.");
         SetStatus($"Modelo: {label}. Reiniciando o motor…", true);
         if (_engine != null) { await _engine.DisposeAsync(); await StartEngineAsync(); }
     }
 
-    // ---------- conta e segurança ----------
+    // ---------- conta e seguranca ----------
     private void ShowAccountDialog(string? notice = null, bool ok = false)
     {
-        string? json = null;
-        try { json = AppSession.Password != null ? Vault.TryOpen(AppSession.Password) : CredStore.Read().json ?? CredStore.FindSessions().FirstOrDefault().json; } catch { }
+        string? json = AppSession.SessionJson;
+        if (string.IsNullOrEmpty(json))
+        {
+            try { json = AppSession.Password != null ? Vault.TryOpen(AppSession.Password) : CredStore.Read().json ?? CredStore.FindSessions().FirstOrDefault().json; }
+            catch { }
+        }
         var (email, method) = AgyInfo.Account(json);
+        bool inVault = Vault.Exists && AppSession.RememberOnDrive;
+        string storageLabel = inVault ? "Salva no cofre portátil (Argon2id)" : "Apenas nesta sessão (memória)";
 
-        var card = DialogHeader("Conta e segurança", "A sessão fica criptografada neste pendrive.");
+        var card = DialogHeader("Conta e segurança", "A credencial nunca fica exposta em texto no PC do cliente.");
         card.Spacing = 10;
         card.Children.Add(InfoRow("Conta Google", email ?? "não identificada"));
-        card.Children.Add(InfoRow("Login", method switch { null => "—", "consumer" => "Google (conta pessoal)", var m => m }));
-        card.Children.Add(InfoRow("Plano", "só o terminal do agy mostra (ex.: Google AI Pro)"));
-        var planBtn = new Button { Content = "Ver plano no terminal do agy", HorizontalAlignment = HorizontalAlignment.Left };
-        planBtn.Click += (_, _) =>
-        {
-            try
-            {
-                string pid = AppSession.Machine.MachineId;
-                var psi = new System.Diagnostics.ProcessStartInfo(AppSession.MotorPath!) { UseShellExecute = false, CreateNoWindow = false, WorkingDirectory = Paths.Workspace(pid) };
-                string home = Paths.AgyHome(pid);
-                psi.Environment["USERPROFILE"] = home; psi.Environment["HOME"] = home;
-                System.Diagnostics.Process.Start(psi);
-            }
-            catch (Exception ex) { Paths.Log("ver plano: " + ex.Message); }
-        };
-        card.Children.Add(planBtn);
+        card.Children.Add(InfoRow("Login", method switch { null => "-", "consumer" => "Google (conta pessoal)", var m => m }));
+        card.Children.Add(InfoRow("Armazenamento", storageLabel));
+
         if (_quota != null)
             foreach (var g in _quota)
             {
@@ -256,44 +288,66 @@ public sealed partial class MainWindow
                 card.Children.Add(InfoRow(ShortGroup(g.Name), $"{Math.Round((w?.Remaining ?? 0) * 100):0}% na semana · {AgyInfo.ResetText(w?.Reset)}"));
             }
 
-        card.Children.Add(new Border { Height = 1, Background = Pal.B("#222B3B"), Margin = new Thickness(0, 6) });
+        card.Children.Add(new Border { Height = 1, Background = Pal.B(Pal.Hairline), Margin = new Thickness(0, 4) });
         card.Children.Add(new TextBlock { Text = "Alterar senha mestra", FontWeight = FontWeight.SemiBold });
 
         if (!Vault.Exists || AppSession.Password == null)
         {
-            card.Children.Add(new TextBlock { Text = "Disponível depois de entrar com a conta Google.", Classes = { "muted" }, FontSize = 12 });
+            card.Children.Add(new TextBlock { Text = "Sessão atual está apenas em memória (sem cofre salvo neste pendrive).", Classes = { "muted" }, FontSize = 12, TextWrapping = TextWrapping.Wrap });
         }
         else
         {
-            var cur = PasswordBox("Senha atual"); var n1 = PasswordBox("Nova senha (mín. 6 caracteres)"); var n2 = PasswordBox("Repita a nova senha");
+            var cur = PasswordBox("Senha atual");
+            var n1 = PasswordBox($"Nova senha (mín. {Vault.MinPasswordLength} caracteres)");
+            var n2 = PasswordBox("Repita a nova senha");
             var msg = new TextBlock { Text = notice ?? "", Foreground = Pal.B(ok ? Pal.Ok : Pal.Bad), FontSize = 12, IsVisible = notice != null, TextWrapping = TextWrapping.Wrap };
             var go = new Button { Content = "Alterar senha", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
             async Task Submit()
             {
                 string c = cur.Text ?? "", a = n1.Text ?? "", b = n2.Text ?? "";
                 void Err(string t) { msg.Text = t; msg.Foreground = Pal.B(Pal.Bad); msg.IsVisible = true; }
-                if (a.Length < 6) { Err("A nova senha precisa de pelo menos 6 caracteres."); return; }
+                if (a.Length < Vault.MinPasswordLength) { Err($"A nova senha precisa de pelo menos {Vault.MinPasswordLength} caracteres."); return; }
                 if (a != b) { Err("As novas senhas não conferem."); return; }
-                go.IsEnabled = false; go.Content = "Verificando…";
+                go.IsEnabled = false;
+                go.Content = "Verificando…";
                 string? s = await Task.Run(() => Vault.TryOpen(c));
                 if (s == null) { go.IsEnabled = true; go.Content = "Alterar senha"; Err("Senha atual incorreta."); return; }
                 go.Content = "Criptografando…";
                 await Task.Run(() => Vault.Save(s, a));
-                try { UnlockCache.Save(AppSession.Machine.MachineId, AppSession.Machine.Uuid, a); } catch { }
+                var (_, newKey) = await Task.Run(() => Vault.TryOpenWithKey(a));
                 AppSession.Password = a;
-                AppSession.Store.Log("nota", "Senha mestra alterada.");
-                ShowAccountDialog("Senha alterada. Em outros PCs, use a nova senha na próxima abertura.", true);
+                AppSession.VaultKey = newKey;
+                AppSession.Store.Log("nota", "Senha mestra do cofre portátil alterada.");
+                ShowAccountDialog("Senha alterada com sucesso.", true);
             }
             go.Click += async (_, _) => await Submit();
             n2.KeyDown += async (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) { e.Handled = true; await Submit(); } };
             card.Children.Add(cur); card.Children.Add(n1); card.Children.Add(n2); card.Children.Add(msg); card.Children.Add(go);
         }
-        if (Vault.Exists && AppSession.Password != null)
+
+        var wipeBtn = new Button
         {
-            var logout = new Button { Content = "Sair desta conta (entrar com outra)", Classes = { "ghost" }, Foreground = Pal.B(Pal.Bad), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+            Content = "Apagar dados deste PC",
+            Classes = { "ghost" },
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center
+        };
+        wipeBtn.Click += (_, _) => ConfirmWipePcData();
+        card.Children.Add(wipeBtn);
+
+        if (Vault.Exists || AppSession.SessionJson != null)
+        {
+            var logout = new Button
+            {
+                Content = "Sair desta conta",
+                Classes = { "danger" },
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center
+            };
             logout.Click += (_, _) => ConfirmLogout();
             card.Children.Add(logout);
         }
+
         var close = new Button { Content = "Fechar", Classes = { "ghost" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
         close.Click += (_, _) => HideOverlay();
         card.Children.Add(close);
@@ -302,17 +356,17 @@ public sealed partial class MainWindow
 
     private void ConfirmLogout()
     {
-        var card = DialogHeader("Sair desta conta?", "O cofre deste pendrive será apagado e a credencial removida deste PC. Depois você entra com outra conta Google. O histórico dos atendimentos é mantido.");
+        var card = DialogHeader("Sair desta conta?", "A sessão será limpa da memória, a credencial removida deste PC e o cofre (se existir) será apagado. O histórico dos atendimentos é mantido.");
         card.Spacing = 12;
-        var yes = new Button { Content = "Sim, sair da conta", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var yes = new Button { Content = "Sim, sair da conta", Classes = { "danger" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
         var no = new Button { Content = "Cancelar", Classes = { "ghost" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
         yes.Click += async (_, _) => await LogoutAsync();
         no.Click += (_, _) => ShowAccountDialog();
-        card.Children.Add(yes); card.Children.Add(no);
+        card.Children.Add(yes);
+        card.Children.Add(no);
         ShowOverlay(card);
     }
 
-    /// <summary>Encerra o motor, apaga o cofre e a credencial deste PC e volta para a tela de login.</summary>
     private async Task LogoutAsync()
     {
         HideOverlay();
@@ -320,23 +374,24 @@ public sealed partial class MainWindow
         try { if (_engine != null) { var e = _engine; _engine = null; await e.DisposeAsync(); } } catch { }
         string id = AppSession.Machine.MachineId;
         try { SessionGuard.Release(id, null); } catch (Exception ex) { Paths.Log("logout release: " + ex.Message); }
-        try { File.Delete(Paths.VaultFile); File.Delete(Paths.TargetFile); } catch (Exception ex) { Paths.Log("logout vault: " + ex.Message); }
-        try { UnlockCache.Clear(id); } catch { }
-        AppSession.Password = null;
-        AppSession.Store.Log("nota", "Saiu da conta Google; cofre apagado. Aguardando novo login.");
+        try { if (File.Exists(Paths.VaultFile)) File.Delete(Paths.VaultFile); if (File.Exists(Paths.TargetFile)) File.Delete(Paths.TargetFile); } catch (Exception ex) { Paths.Log("logout vault: " + ex.Message); }
+        AppSession.ClearSecrets();
+        AppSession.RememberOnDrive = false;
+        AppSession.Store.Log("nota", "Saiu da conta Google; aguardando novo login.");
         _quota = null;
         _quotaPanel.Children.Clear();
-        _quotaPanel.Children.Add(new TextBlock { Text = "Sem conta", Classes = { "muted" }, FontSize = 12 });
+        _quotaPanel.Children.Add(new TextBlock { Text = "Sem conta", Classes = { "muted" }, FontSize = 11.5 });
         SetEngineState("Sem sessão", Pal.Muted);
         ShowOnboarding();
     }
 
     private static Control InfoRow(string k, string v)
     {
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*") };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("118,*") };
         g.Children.Add(new TextBlock { Text = k, Classes = { "muted" }, FontSize = 12 });
         var t = new TextBlock { Text = v, FontSize = 12, TextWrapping = TextWrapping.Wrap };
-        Grid.SetColumn(t, 1); g.Children.Add(t);
+        Grid.SetColumn(t, 1);
+        g.Children.Add(t);
         return g;
     }
 }

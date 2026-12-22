@@ -18,6 +18,7 @@ static class Program
 #endif
         if (args.Length >= 2 && args[0] == "--voicetest") { Environment.ExitCode = Services.VoiceCheck.Run(args[1]); return; }
         if (args.Contains("--mcp")) { Environment.ExitCode = Services.McpServer.Run(); return; }
+        Services.Paths.InitializePortableEnvironment(acquireMutex: true);
         try
         {
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
@@ -27,6 +28,11 @@ static class Program
             Services.Paths.Log("FATAL: " + ex);
             try { if (Services.AppSession.Machine.MachineId != "") Services.SessionGuard.Release(Services.AppSession.Machine.MachineId, Services.AppSession.Password); } catch { }
             throw;
+        }
+        finally
+        {
+            Services.TempCleanup.CleanLocalTmp();
+            Services.Paths.ReleaseInstanceLock();
         }
     }
 

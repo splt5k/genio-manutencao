@@ -6,7 +6,7 @@ using Avalonia.Threading;
 
 namespace Genio.Ui;
 
-/// <summary>Primeira coisa que o usuário vê: feedback instantâneo enquanto o Gênio se prepara.</summary>
+/// <summary>Primeira coisa que o usuario ve: feedback instantaneo enquanto o Genio se prepara.</summary>
 public sealed class SplashWindow : Window
 {
     private readonly TextBlock _status;
@@ -16,7 +16,8 @@ public sealed class SplashWindow : Window
 
     public SplashWindow()
     {
-        Width = 560; Height = 340;
+        ThemeManager.InitFromConfig();
+        Width = 540; Height = 330;
         CanResize = false;
         SystemDecorations = SystemDecorations.None;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -26,27 +27,27 @@ public sealed class SplashWindow : Window
         Title = "Gênio da Manutenção";
         Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://GenioManutencao/Assets/app.ico")));
 
-        _spin = new Spinner { Width = 64, Height = 64, HorizontalAlignment = HorizontalAlignment.Center };
+        _spin = new Spinner { Width = 56, Height = 56, HorizontalAlignment = HorizontalAlignment.Center };
         _title = new TextBlock
         {
-            Text = "Gênio da Manutenção", FontSize = 26, FontWeight = FontWeight.SemiBold,
-            HorizontalAlignment = HorizontalAlignment.Center
+            Text = "Gênio da Manutenção", FontSize = 24, FontWeight = FontWeight.SemiBold,
+            Foreground = Pal.B(Pal.StrongText), HorizontalAlignment = HorizontalAlignment.Center
         };
         _status = new TextBlock
         {
             Text = "Iniciando…", Foreground = Pal.B(Pal.Muted), HorizontalAlignment = HorizontalAlignment.Center,
-            TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 440, MinHeight = 36
+            TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 420, MinHeight = 32
         };
-        _bar = new ProgressBar { IsIndeterminate = true, Width = 300, Foreground = Pal.B(Pal.Gold), HorizontalAlignment = HorizontalAlignment.Center };
+        _bar = new ProgressBar { IsIndeterminate = true, Width = 280, Foreground = Pal.B(Pal.Gold), HorizontalAlignment = HorizontalAlignment.Center };
 
-        var logoHost = new Grid { Width = 96, Height = 96, HorizontalAlignment = HorizontalAlignment.Center };
+        var logoHost = new Grid { Width = 88, Height = 88, HorizontalAlignment = HorizontalAlignment.Center };
         logoHost.Children.Add(new Logo());
 
-        var stack = new StackPanel { Spacing = 14, VerticalAlignment = VerticalAlignment.Center };
+        var stack = new StackPanel { Spacing = 12, VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(logoHost);
         stack.Children.Add(_title);
-        stack.Children.Add(new TextBlock { Text = "Diagnóstico e reparo com IA, direto do pendrive", Classes = { "muted" }, HorizontalAlignment = HorizontalAlignment.Center });
-        stack.Children.Add(new Border { Height = 6 });
+        stack.Children.Add(new TextBlock { Text = "Diagnóstico e reparo com IA, direto do pendrive", Foreground = Pal.B(Pal.Muted), HorizontalAlignment = HorizontalAlignment.Center });
+        stack.Children.Add(new Border { Height = 4 });
         stack.Children.Add(_spin);
         stack.Children.Add(_status);
         stack.Children.Add(_bar);
@@ -54,15 +55,15 @@ public sealed class SplashWindow : Window
         Content = new Border
         {
             Margin = new Thickness(12),
-            CornerRadius = new CornerRadius(20),
+            CornerRadius = new CornerRadius(18),
             Background = new LinearGradientBrush
             {
                 StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
                 EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(Color.Parse("#121823"), 0), new GradientStop(Color.Parse("#0B0F16"), 1) }
+                GradientStops = { new GradientStop(Pal.Surface, 0), new GradientStop(Pal.Bg, 1) }
             },
-            BorderBrush = Pal.B("#2A3548"), BorderThickness = new Thickness(1),
-            BoxShadow = BoxShadows.Parse("0 8 40 0 #99000000"),
+            BorderBrush = Pal.B(Pal.Border), BorderThickness = new Thickness(1),
+            BoxShadow = BoxShadows.Parse(ThemeManager.IsLight ? "0 8 32 0 #330F172A" : "0 8 40 0 #99000000"),
             Child = stack
         };
         PointerPressed += (_, e) => { if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) BeginMoveDrag(e); };

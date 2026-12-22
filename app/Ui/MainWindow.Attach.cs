@@ -149,7 +149,7 @@ public sealed partial class MainWindow
             _attachBar.Children.Add(new Border
             {
                 Child = inner, Padding = new Thickness(8, 4), Margin = new Thickness(0, 0, 8, 6), CornerRadius = new CornerRadius(8),
-                Background = Pal.B("#151B26"), BorderBrush = Pal.B("#2A3345"), BorderThickness = new Thickness(1)
+                Background = Pal.B(Pal.Elevated), BorderBrush = Pal.B(Pal.Border), BorderThickness = new Thickness(1)
             });
         }
     }

@@ -63,7 +63,8 @@ public sealed class PcStore
         {
             state = new PcState { MachineId = m.MachineId, Uuid = m.Uuid, Hostname = m.Hostname, LastBoot = m.BootTime };
             arrival = Arrival.NewPc;
-            File.WriteAllText(Path.Combine(dir, "specs.json"), JsonSerializer.Serialize(m, Pretty));
+            if (!Paths.IsReadOnly)
+                File.WriteAllText(Path.Combine(dir, "specs.json"), JsonSerializer.Serialize(m, Pretty));
         }
         else
         {
@@ -88,16 +89,16 @@ public sealed class PcStore
 
     public void Save()
     {
+        if (Paths.IsReadOnly) return;
         lock (_lock)
         {
-            string tmp = StateFile + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(State, Pretty));
-            File.Move(tmp, StateFile, overwrite: true);
+            Paths.AtomicWriteText(StateFile, JsonSerializer.Serialize(State, Pretty));
         }
     }
 
     public void Log(string kind, string text)
     {
+        if (Paths.IsReadOnly) return;
         lock (_lock)
         {
             try
@@ -138,6 +139,7 @@ public sealed class PcStore
     /// <summary>Texto completo da conversa (a timeline guarda só trechos). Role: "user" ou "ia".</summary>
     public void AppendChat(string role, string text)
     {
+        if (Paths.IsReadOnly) return;
         lock (_lock)
         {
             try { File.AppendAllText(ChatFile, JsonSerializer.Serialize(new ChatEntry(DateTime.Now, role, text)) + Environment.NewLine); }
@@ -151,6 +153,7 @@ public sealed class PcStore
     /// </summary>
     public int SeedChatFromTimeline()
     {
+        if (Paths.IsReadOnly) return 0;
         lock (_lock) { if (File.Exists(ChatFile) && new FileInfo(ChatFile).Length > 0) return 0; }
         var tl = ReadTimeline();
         int start = tl.FindLastIndex(e => e.Kind == "inicio");
@@ -339,6 +342,7 @@ public sealed class PcStore
     /// <summary>Ao encerrar o atendimento a conversa vai para um arquivo datado (não se perde, mas o próximo atendimento começa limpo).</summary>
     public void ArchiveChat()
     {
+        if (Paths.IsReadOnly) return;
         lock (_lock)
         {
             try { if (File.Exists(ChatFile)) File.Move(ChatFile, Path.Combine(_dir, $"chat_{DateTime.Now:yyyyMMdd_HHmmss}.jsonl")); }
